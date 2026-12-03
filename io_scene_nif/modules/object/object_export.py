@@ -84,57 +84,83 @@ def del_and_recreate_group(obj, groupname):
     selg = obj.vertex_groups[groupname]
     return selg
 
-# blender does not mirror these groups properly, so we do it manually (if mirroring is enabled)
-mir_groups = {
-    'Bip01 RUpArmTwistBone': 'Bip01 LUpArmTwistBone',
-    'BP_RIGHTARM': 'BP_LEFTARM',
-    'BP_RIGHTLEG': 'BP_LEFTLEG',
-    'BP_TORSOSECTION_RIGHTLEG': 'BP_TORSOSECTION_LEFTLEG',
-    'BP_TORSOSECTION_RIGHTARM': 'BP_TORSOSECTION_LEFTARM'
-}
+# blender does not mirror these groups properly (it only flips left/right when it is at the
+# start or end of the name, or is a separated L/R prefix/suffix), so we do it manually
+# (if mirroring is enabled).  Each pair is handled in both directions.
+mir_group_pairs = [
+    ('Bip01 RUpArmTwistBone', 'Bip01 LUpArmTwistBone'),
+    ('BP_RIGHTARM', 'BP_LEFTARM'),
+    ('BP_RIGHTLEG', 'BP_LEFTLEG'),
+    ('BP_TORSOSECTION_RIGHTLEG', 'BP_TORSOSECTION_LEFTLEG'),
+    ('BP_TORSOSECTION_RIGHTARM', 'BP_TORSOSECTION_LEFTARM'),
+]
+
+# temporary group suffixes; blender's mirror modifier flips .R <-> .L, so vertices of the
+# original half stay in the .R group and their mirrored copies end up in the .L group
+AUTOMIRROR_ORIG_SUFFIX = '_AutoMirror.R'
+AUTOMIRROR_MIRR_SUFFIX = '_AutoMirror.L'
 
 def prep_automirror(dup):
-    """ Prep to mirror the vgroups contained in mir_groups.  finish_automirror()
-    must be called after the object is duplicated to finish the mirror.  Note mirror is always
-    done right to left, that is, the real vertices should be on the right side of the mesh."""
+    """ Prep to mirror the vgroups contained in mir_group_pairs.  finish_automirror()
+    must be called after the mirror modifier is applied to finish the mirror.  Either
+    side of a pair may be the source; if both sides are present each is mirrored
+    to the other."""
 
     bpy.ops.object.mode_set(mode='OBJECT')
 
-    for g in mir_groups.keys():
-        groups = dup.vertex_groups
-        # find the index of the source group
-        src_group = next((x for x in groups if x.name == g), None)
-        if src_group is None:
-            print('cannot mirror group ' + g + ' group index not found')
-            continue
-        #print(src_group, src_group.index)
-        vs = [ v for v in dup.data.vertices if src_group.index in [ vg.group for vg in v.groups ] ]
-        #print(len(vs))
+    for pair in mir_group_pairs:
+        for g in pair:
+            src_group = dup.vertex_groups.get(g)
+            if src_group is None:
+                continue
 
-        del_and_recreate_group(dup, g + '_AutoMirror.L')
-        mir_group = del_and_recreate_group(dup, g + '_AutoMirror.R')
+            weights = [(v.index, vg.weight)
+                       for v in dup.data.vertices
+                       for vg in v.groups if vg.group == src_group.index]
 
-        for v in vs:
-            mir_group.add([v.index], src_group.weight(v.index), 'REPLACE')
+            del_and_recreate_group(dup, g + AUTOMIRROR_MIRR_SUFFIX)
+            orig_group = del_and_recreate_group(dup, g + AUTOMIRROR_ORIG_SUFFIX)
+
+            for index, weight in weights:
+                orig_group.add([index], weight, 'REPLACE')
 
 def finish_automirror(dup):
-    for src in mir_groups.keys():
-        # delete the src and dest groups
-        del_group(dup, src)
-        dest = mir_groups[src]
-        del_group(dup, dest)
+    """ Merge the temporary groups created by prep_automirror() into the final
+    body part groups: original vertices keep their group, mirrored vertices
+    get the opposite group of the pair."""
 
-        # rename the source automirror group (.R)
-        src_name = src + '_AutoMirror.R'
-        if not src_name in dup.vertex_groups:
+    for a, b in mir_group_pairs:
+        # final group name for each temporary group
+        sources = {
+            a + AUTOMIRROR_ORIG_SUFFIX: a,
+            b + AUTOMIRROR_MIRR_SUFFIX: a,
+            b + AUTOMIRROR_ORIG_SUFFIX: b,
+            a + AUTOMIRROR_MIRR_SUFFIX: b,
+        }
+        index_to_dest = {dup.vertex_groups[name].index: dest
+                         for name, dest in sources.items()
+                         if name in dup.vertex_groups}
+        if not index_to_dest:
+            # neither side of this pair was present, leave the groups alone
             continue
 
-        group = dup.vertex_groups[src_name]
-        group.name = src
+        # gather weights before deleting anything, since deleting groups changes indices
+        final = {a: {}, b: {}}
+        for v in dup.data.vertices:
+            for vg in v.groups:
+                dest = index_to_dest.get(vg.group)
+                if dest is not None:
+                    final[dest][v.index] = max(vg.weight, final[dest].get(v.index, 0.0))
 
-        # rename the dest automirror group to the base name
-        group = dup.vertex_groups[src + '_AutoMirror.L']
-        group.name = dest
+        for name in list(sources.keys()) + [a, b]:
+            del_group(dup, name)
+
+        for dest, weights in final.items():
+            if not weights:
+                continue
+            group = dup.vertex_groups.new(dest)
+            for index, weight in weights.items():
+                group.add([index], weight, 'REPLACE')
 
 def remove_stale_automirror_objects():
     # remove previous automirrors
