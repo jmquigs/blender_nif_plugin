@@ -1009,6 +1009,20 @@ class MeshHelper:
             # produce lists of vertices, uv-vertices, normals, vertex colors, and face indices.
 
             mesh_uv_layers = self.nif_export.texturehelper.get_uv_layers(b_mat)
+
+            # check that every uv map referenced by the material's texture slots exists on the mesh
+            if b_mat is not None:
+                for slot_index, b_texslot in enumerate(b_mat.texture_slots):
+                    if b_texslot is None or not b_texslot.use or b_texslot.uv_layer == "":
+                        continue
+                    if b_texslot.uv_layer not in b_mesh.uv_layers:
+                        available = ", ".join("'{0}'".format(uv.name) for uv in b_mesh.uv_layers) or "none"
+                        raise nif_utils.NifError(
+                            "Material '{0}' texture slot {1} ('{2}') references UV map '{3}', "
+                            "which was not found on mesh '{4}' of object '{5}' (available UV maps: {6}). "
+                            "Set the slot's Mapping > Map to an existing UV map."
+                            .format(b_mat.name, slot_index, b_texslot.name, b_texslot.uv_layer,
+                                    b_mesh.name, b_obj.name, available))
             vertquad_list = []  # (vertex, uv coordinate, normal, vertex color) list
             vertmap = [None for _ in range(len(b_mesh.vertices))]  # blender vertex -> nif vertices
             vertlist = []
