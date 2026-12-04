@@ -654,6 +654,13 @@ class MeshHelper:
         if not mesh_materials:
             mesh_materials = [None]
 
+        # Fallout 3 crashes on meshes split into multiple trishapes by material
+        if NifOp.props.game == 'FALLOUT_3' and len(mesh_materials) > 1:
+            raise nif_utils.NifError(
+                "Object '{0}' has {1} materials assigned; Fallout 3 only supports one material per object. "
+                "Remove the extra material slots, or split the mesh into separate objects."
+                .format(b_obj.name, len(mesh_materials)))
+
         # is mesh double sided?
         mesh_doublesided = b_mesh.show_double_sided
 
