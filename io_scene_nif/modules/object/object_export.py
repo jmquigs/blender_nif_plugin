@@ -761,7 +761,8 @@ class MeshHelper:
                     mesh_mat_transparency = 1.0
                 elif mesh_mat_transparency < 0.05:
                     # object will probably be invisible, warn about this.
-                    NifLog.warn("Object has very high transparency, it will probably be invisible.  " +
+                    NifLog.warn("Object '{0}' material '{1}' has very high transparency (exported alpha {2:.3f}, reason: {3}), it will probably be invisible.  "
+                                .format(b_obj.name, b_mat.name, mesh_mat_transparency, alpha_reason) +
                                 "Consider checking transparency settings in UI: Material button -> Transparency, and Texture button -> Influence)." +
                                 " If you did not intend the object to be transparent, disable the alpha influence in the diffuse texture.")
 
