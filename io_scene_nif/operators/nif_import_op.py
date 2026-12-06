@@ -149,9 +149,12 @@ class NifImportOperator(bpy.types.Operator, ImportHelper, NifOperatorCommon, Ori
         # setup the viewport for preferred viewing settings
         bpy.context.scene.game_settings.material_mode = 'GLSL'
         for area in bpy.context.window.screen.areas:
-            if area.type =='VIEW_3D':
-                area.spaces[0].viewport_shade = 'MATERIAL'
-                area.spaces[0].show_backface_culling = True
+            if area.type == 'VIEW_3D':
+                # spaces[0] is not always the 3d view space, so look it up by type
+                for space in area.spaces:
+                    if space.type == 'VIEW_3D':
+                        space.viewport_shade = 'MATERIAL'
+                        space.show_backface_culling = True
         
         return nif_import.NifImport(self, context).execute()
     
