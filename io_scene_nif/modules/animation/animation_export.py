@@ -166,6 +166,11 @@ class AnimationHelper():
                 bind_rot = bind_rot.to_4x4()
             if action.fcurves:
                 start_frame, stop_frame = action.frame_range
+            elif bone:
+                # an empty armature action (made on import) is no animation:
+                # use the scene range, as for a bone without an action
+                start_frame = bpy.context.scene.frame_start
+                stop_frame = bpy.context.scene.frame_end
             else:
                 # a controller without keys (blender gives an empty action the range 0-1)
                 start_frame = stop_frame = 0

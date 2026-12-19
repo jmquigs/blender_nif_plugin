@@ -324,7 +324,10 @@ class ObjectHelper:
 
         # an action without fcurves stands for a transform controller without
         # keys, as imported from nifs that have one (e.g. Fallout 3 weapons)
-        has_anim = True if b_obj_anim_data and b_obj_anim_data.action else False
+        # armatures always get an (often empty) action on import, so for them
+        # only an action with fcurves counts
+        has_anim = True if b_obj_anim_data and b_obj_anim_data.action and \
+            (b_obj_anim_data.action.fcurves or b_obj_type != 'ARMATURE') else False
         if node_name == 'RootCollisionNode':
             # -> root collision node (can be mesh or empty)
             # TODO: do we need to fix this stuff on export?
