@@ -654,6 +654,13 @@ class MeshHelper:
         if not mesh_materials:
             mesh_materials = [None]
 
+        # Fallout 3 crashes on meshes split into multiple trishapes by material
+        if NifOp.props.game == 'FALLOUT_3' and len(mesh_materials) > 1:
+            raise nif_utils.NifError(
+                "Object '{0}' has {1} materials assigned; Fallout 3 only supports one material per object. "
+                "Remove the extra material slots, or split the mesh into separate objects."
+                .format(b_obj.name, len(mesh_materials)))
+
         # is mesh double sided?
         mesh_doublesided = b_mesh.show_double_sided
 
@@ -754,7 +761,8 @@ class MeshHelper:
                     mesh_mat_transparency = 1.0
                 elif mesh_mat_transparency < 0.05:
                     # object will probably be invisible, warn about this.
-                    NifLog.warn("Object has very high transparency, it will probably be invisible.  " +
+                    NifLog.warn("Object '{0}' material '{1}' has very high transparency (exported alpha {2:.3f}, reason: {3}), it will probably be invisible.  "
+                                .format(b_obj.name, b_mat.name, mesh_mat_transparency, alpha_reason) +
                                 "Consider checking transparency settings in UI: Material button -> Transparency, and Texture button -> Influence)." +
                                 " If you did not intend the object to be transparent, disable the alpha influence in the diffuse texture.")
 
@@ -1002,6 +1010,20 @@ class MeshHelper:
             # produce lists of vertices, uv-vertices, normals, vertex colors, and face indices.
 
             mesh_uv_layers = self.nif_export.texturehelper.get_uv_layers(b_mat)
+
+            # check that every uv map referenced by the material's texture slots exists on the mesh
+            if b_mat is not None:
+                for slot_index, b_texslot in enumerate(b_mat.texture_slots):
+                    if b_texslot is None or not b_texslot.use or b_texslot.uv_layer == "":
+                        continue
+                    if b_texslot.uv_layer not in b_mesh.uv_layers:
+                        available = ", ".join("'{0}'".format(uv.name) for uv in b_mesh.uv_layers) or "none"
+                        raise nif_utils.NifError(
+                            "Material '{0}' texture slot {1} ('{2}') references UV map '{3}', "
+                            "which was not found on mesh '{4}' of object '{5}' (available UV maps: {6}). "
+                            "Set the slot's Mapping > Map to an existing UV map."
+                            .format(b_mat.name, slot_index, b_texslot.name, b_texslot.uv_layer,
+                                    b_mesh.name, b_obj.name, available))
             vertquad_list = []  # (vertex, uv coordinate, normal, vertex color) list
             vertmap = [None for _ in range(len(b_mesh.vertices))]  # blender vertex -> nif vertices
             vertlist = []
