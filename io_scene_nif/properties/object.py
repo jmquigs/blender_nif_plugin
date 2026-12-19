@@ -134,6 +134,22 @@ class ObjectProperty(PropertyGroup):
             max=0xFFFF
         )
 
+        cls.child_index = IntProperty(
+            name='Child Index',
+            description="Position among its parent's children in the imported nif, which sets the export "
+                        "order (the draw order of effects can depend on it); -1 sorts after the others by name",
+            default=-1,
+            min=-1
+        )
+
+        cls.shape_child_index = IntProperty(
+            name='Shape Child Index',
+            description="For a mesh imported from a node and its shapes: position of the shapes among "
+                        "the node's children in the imported nif; -1 puts them first",
+            default=-1,
+            min=-1
+        )
+
         cls.billboard_mode = EnumProperty(
             name='Billboard Mode',
             description='Billboard mode of a NiBillboardNode (an empty with a Track To constraint)',

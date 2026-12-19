@@ -267,8 +267,9 @@ class NifImport(NifCommon):
                 self.bhkhelper.import_bhk_shape(bhkshape=bhk_body)
 
             # process all its children
-            for child in root_block.children:
+            for i, child in enumerate(root_block.children):
                 b_obj = self.import_branch(child)
+                self.set_child_index(b_obj, i)
 
         elif isinstance(root_block, NifFormat.NiCamera):
             NifLog.warn('Skipped NiCamera root')
@@ -458,6 +459,7 @@ class NifImport(NifCommon):
                     
                     b_obj.name = self.import_name(niBlock)
                     self.import_string_extra_datas(niBlock, b_obj)
+                    b_obj.niftools.shape_child_index = list(niBlock.children).index(geom_group[0])
                     
                     # skinning? add armature modifier
                     if any(child.skin_instance
@@ -485,6 +487,7 @@ class NifImport(NifCommon):
             for n_child in children:
                 b_child = self.import_branch(
                     n_child, b_armature=b_armature, n_armature=n_armature)
+                self.set_child_index(b_child, list(niBlock.children).index(n_child))
                 if b_child:
                     b_children_list.append((n_child, b_child))
 
@@ -706,6 +709,13 @@ class NifImport(NifCommon):
         self.dict_blocks[shortName] = niBlock
         NifLog.debug("Selected unique name {0}".format(shortName))
         return shortName
+
+    @staticmethod
+    def set_child_index(b_obj, index):
+        """Keep the position of a block among its parent's children, so that
+        export writes the children in the same order."""
+        if isinstance(b_obj, bpy.types.Object):
+            b_obj.niftools.child_index = index
 
     def import_string_extra_datas(self, niBlock, b_obj):
         """Store the NiStringExtraData of a node or shape (such as UPB) in the

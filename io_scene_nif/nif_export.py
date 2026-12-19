@@ -276,7 +276,7 @@ class NifExport(NifCommon):
             # TODO Move to object system and redo
             # export objects
             NifLog.info("Exporting objects")
-            for root_object in root_objects:
+            for root_object in self.objecthelper.export_order(root_objects):
                 if NifOp.props.game in 'SKYRIM':
                     if root_object.niftools_bs_invmarker:
                         for extra_item in root_block.extra_data_list:

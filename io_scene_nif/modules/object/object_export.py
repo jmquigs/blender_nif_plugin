@@ -451,8 +451,11 @@ class ObjectHelper:
                     self.nif_export.animationhelper.export_keyframes(node, b_obj)
                 self.nif_export.animationhelper.object_animation.export_object_vis_controller(node, b_obj)
             # if it is a mesh, export the mesh as trishape children of this ninode
+            n_shapes = []
             if b_obj.type == 'MESH':
+                n_num_children = node.num_children
                 self.mesh_helper.export_tri_shapes(b_obj, node)
+                n_shapes = list(node.children)[n_num_children:]
 
             # if it is an armature, export the bones as ninode children of this ninode
             elif b_obj.type == 'ARMATURE':
@@ -460,6 +463,9 @@ class ObjectHelper:
 
             # export all children of this empty/mesh/armature/bone object as children of this NiNode
             self.nif_export.armaturehelper.export_children(b_obj, node)
+
+            if n_shapes and b_obj.niftools.shape_child_index >= 0:
+                self.restore_shape_position(b_obj, node, n_shapes)
 
         return node
 
@@ -471,6 +477,27 @@ class ObjectHelper:
     #
     # The parameter trishape_name passes on the name for meshes that
     # should be exported as a single mesh.
+
+    def restore_shape_position(self, b_obj, node, n_shapes):
+        """Move the shapes of a mesh exported as a node back to their position
+        among the node's other children, as in the imported nif."""
+        shape_ids = set(id(n_shape) for n_shape in n_shapes)
+        n_others = [n_child for n_child in node.children if id(n_child) not in shape_ids]
+        index = len(n_others)
+        for i, n_child in enumerate(n_others):
+            b_child = self.nif_export.dict_blocks.get(n_child)
+            if isinstance(b_child, bpy.types.Object) and b_child.niftools.child_index > b_obj.niftools.shape_child_index:
+                index = i
+                break
+        for i, n_child in enumerate(n_others[:index] + n_shapes + n_others[index:]):
+            node.children[i] = n_child
+
+    @staticmethod
+    def export_order(b_objs):
+        """Sort sibling objects into nif child order: imported objects keep their
+        position in the imported nif, other objects follow, sorted by name."""
+        return sorted(b_objs, key=lambda b_obj: (b_obj.niftools.child_index < 0,
+                                                 b_obj.niftools.child_index, b_obj.name))
 
     def export_string_extra_datas(self, b_obj, n_block):
         """Export the object's stored string extra data (such as UPB) to the
@@ -654,6 +681,25 @@ class MeshHelper:
 
     def __init__(self, parent):
         self.nif_export = parent
+
+    # property order of Fallout 3's own nifs; other properties go last
+    FALLOUT_3_PROPERTY_ORDER = (NifFormat.NiAlphaProperty, NifFormat.NiMaterialProperty,
+                                NifFormat.BSShaderProperty, NifFormat.NiTexturingProperty,
+                                NifFormat.NiStencilProperty)
+
+    @staticmethod
+    def sort_fallout_3_properties(n_geom):
+        """Sort the properties of a shape into the order of Fallout 3's own nifs
+        (alpha, material, shader, texturing, stencil)."""
+        def rank(n_prop):
+            for i, n_type in enumerate(MeshHelper.FALLOUT_3_PROPERTY_ORDER):
+                if isinstance(n_prop, n_type):
+                    return i
+            return len(MeshHelper.FALLOUT_3_PROPERTY_ORDER)
+        # sorted() is stable, so properties of the same rank keep their order
+        n_props = sorted(n_geom.properties, key=rank)
+        for i, n_prop in enumerate(n_props):
+            n_geom.properties[i] = n_prop
 
     def export_tri_shapes(self, b_obj, parent_block, trishape_name=None):
         NifLog.info("Exporting {0}".format(b_obj))
@@ -1061,6 +1107,10 @@ class MeshHelper:
 
                 # material animation
                 self.nif_export.animationhelper.material_animation.export_material_controllers(b_material=b_mat, n_geom=trishape)
+
+            if NifOp.props.game == 'FALLOUT_3':
+                # list the properties in the order Fallout 3's own nifs use
+                self.sort_fallout_3_properties(trishape)
 
             # -> now comes the real export
 

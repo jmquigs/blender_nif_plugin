@@ -134,7 +134,7 @@ class Armature():
         """Export all children of blender object b_obj as children of
         parent_block."""
         # loop over all obj's children
-        for b_obj_child in b_obj.children:
+        for b_obj_child in self.nif_export.objecthelper.export_order(b_obj.children):
             # is it a regular node?
             if b_obj_child.type in ['MESH', 'EMPTY', 'ARMATURE']:
                 if (b_obj.type != 'ARMATURE'):
