@@ -322,7 +322,9 @@ class ObjectHelper:
         else:
             return None
 
-        has_anim = True if b_obj_anim_data and b_obj_anim_data.action and b_obj_anim_data.action.fcurves else False
+        # an action without fcurves stands for a transform controller without
+        # keys, as imported from nifs that have one (e.g. Fallout 3 weapons)
+        has_anim = True if b_obj_anim_data and b_obj_anim_data.action else False
         if node_name == 'RootCollisionNode':
             # -> root collision node (can be mesh or empty)
             # TODO: do we need to fix this stuff on export?
@@ -376,7 +378,11 @@ class ObjectHelper:
 
         elif b_obj is not None:
             # -> everything else (empty/armature) is a regular node
-            node = self.create_ninode(b_obj)
+            if b_obj_type == 'EMPTY' and any(constr.type == 'TRACK_TO' for constr in b_obj.constraints):
+                # an empty that tracks the camera is a billboard node
+                node = self.create_block('NiBillboardNode', b_obj)
+            else:
+                node = self.create_ninode(b_obj)
             # does node have priority value in NULL constraint?
             for constr in b_obj.constraints:
                 if constr.name[:9].lower() == "priority:":
@@ -423,12 +429,23 @@ class ObjectHelper:
                 else:
                     node.flags = 0x000C  # morrowind
 
+        if b_obj:
+            if b_obj_type in export_types:
+                node.unknown_short_1 = b_obj.niftools.objectflags_upper
+            if isinstance(node, NifFormat.NiBillboardNode):
+                node.billboard_mode = NifFormat.BillboardMode._enumvalues[
+                    NifFormat.BillboardMode._enumkeys.index(b_obj.niftools.billboard_mode)]
+            self.export_string_extra_datas(b_obj, node)
+
         self.set_object_matrix(b_obj, node)
 
         if b_obj:
             # export object animation
             if has_anim:
-                self.nif_export.animationhelper.export_keyframes(node, b_obj)
+                b_fcurves = b_obj_anim_data.action.fcurves
+                if not b_fcurves or any(fcu.data_path in ("rotation_quaternion", "rotation_euler", "location", "scale")
+                                        for fcu in b_fcurves):
+                    self.nif_export.animationhelper.export_keyframes(node, b_obj)
                 self.nif_export.animationhelper.object_animation.export_object_vis_controller(node, b_obj)
             # if it is a mesh, export the mesh as trishape children of this ninode
             if b_obj.type == 'MESH':
@@ -451,6 +468,17 @@ class ObjectHelper:
     #
     # The parameter trishape_name passes on the name for meshes that
     # should be exported as a single mesh.
+
+    def export_string_extra_datas(self, b_obj, n_block):
+        """Export the object's stored string extra data (such as UPB) to the
+        node or shape that represents it."""
+        for b_extra in b_obj.niftools.extra_data_store.extra_data:
+            if b_extra.sub_class != 'NiStringExtraData' or not b_extra.name:
+                continue
+            n_extra = self.create_block("NiStringExtraData", b_obj)
+            n_extra.name = b_extra.name.encode()
+            n_extra.string_data = b_extra.data.encode()
+            n_block.add_extra_data(n_extra)
 
     def create_ninode(self, b_obj=None):
         # trivial case first
@@ -596,7 +624,12 @@ class ObjectHelper:
         elif isinstance(b_obj, bpy.types.Object):
             # TODO MOVE TO ARMATUREHELPER
 
-            matrix = b_obj.matrix_local.copy()
+            if not b_obj.parent_bone and any(constr.type == 'TRACK_TO' for constr in b_obj.constraints):
+                # billboard: the camera tracking constraint is evaluated in game,
+                # so export the transform without it
+                matrix = b_obj.matrix_parent_inverse * b_obj.matrix_basis
+            else:
+                matrix = b_obj.matrix_local.copy()
 
             # if there is a bone parent then the object is parented then get the matrix relative to the bone parent head
             if b_obj.parent_bone:
@@ -666,7 +699,8 @@ class MeshHelper:
 
         # vertex color check
         mesh_hasvcol = False
-        mesh_hasvcola = False
+        mesh_hasvcola = False  # second vertex color layer holds the vertex alpha
+        mesh_vcola_transparent = False  # some vertex alpha is below 1
 
         if b_mesh.vertex_colors:
             mesh_hasvcol = True
@@ -679,6 +713,12 @@ class MeshHelper:
                 for b_loop in b_mesh.vertex_colors[1].data:
                     if b_loop.color.v > NifOp.props.epsilon:
                         mesh_hasvcola = True
+                        break
+                # an alpha layer that is opaque everywhere (as imported from
+                # nifs whose vertex alpha is all 1) does not make the mesh transparent
+                for b_loop in b_mesh.vertex_colors[1].data:
+                    if b_loop.color.v < 1.0 - NifOp.props.epsilon:
+                        mesh_vcola_transparent = True
                         break
 
         # Non-textured materials, vertex colors are used to color the mesh
@@ -747,9 +787,12 @@ class MeshHelper:
                     if abs(mesh_mat_transparency - 1.0) > NifOp.props.epsilon:
                         mesh_hasalpha = True
                         alpha_reason = 'use_transparency, alpha=%.3f' % b_mat.alpha
-                elif mesh_hasvcola:
+                elif mesh_vcola_transparent:
                     mesh_hasalpha = True
                     alpha_reason = 'vertex color alpha'
+                    # transparency comes from the vertices; keep the material opaque
+                    # (1 - b_mat.alpha is 0 for an opaque material without transparency)
+                    mesh_mat_transparency = 1.0
                 elif b_mat.animation_data and b_mat.animation_data.action and \
                         any(fc.data_path == 'alpha' for fc in b_mat.animation_data.action.fcurves):
                     mesh_hasalpha = True
@@ -836,6 +879,10 @@ class MeshHelper:
                     "material index suffix" if len(mesh_materials) > 1 else "get_full_name"))
 
             # Trishape Flags...
+            if trishape_name is not None:
+                # the trishape stands for the object itself (no node was made for it)
+                trishape.unknown_short_1 = b_obj.niftools.objectflags_upper
+                self.nif_export.objecthelper.export_string_extra_datas(b_obj, trishape)
             if (b_obj.type == 'MESH') and (b_obj.niftools.objectflags != 0):
                 trishape.flags = b_obj.niftools.objectflags
             else:
@@ -874,10 +921,33 @@ class MeshHelper:
             # add textures
             if NifOp.props.game == 'FALLOUT_3':
                 if b_mat:
-                    bsshader = self.nif_export.texturehelper.export_bs_shader_property(b_obj, b_mat)
+                    b_shadertype = b_obj.niftools_shader.bs_shadertype
+                    if b_shadertype == 'None':
+                        # Fallout 3 shapes may carry only a NiMaterialProperty and no
+                        # shader (e.g. the invisible helper meshes under vis-animated
+                        # nodes in weapon nifs), so export no shader block for them.
+                        if self.nif_export.texturehelper.get_used_textslots(b_mat):
+                            NifLog.warn("Object '{0}' has textures but its shader type is 'None', so its textures "
+                                        "are not exported. Set the shader type in the Niftools Shader panel to "
+                                        "export them.".format(b_obj.name))
+                    else:
+                        bsshader = self.nif_export.texturehelper.export_bs_shader_property(b_obj, b_mat)
 
-                    self.nif_export.objecthelper.register_block(bsshader)
-                    trishape.add_property(bsshader)
+                        self.nif_export.objecthelper.register_block(bsshader)
+                        trishape.add_property(bsshader)
+
+                        if b_shadertype == 'BSShaderNoLightingProperty':
+                            # effect shapes pair the no lighting shader with a
+                            # NiTexturingProperty, which is also the target of
+                            # texture transform (UV scroll) controllers
+                            n_nitextureprop = self.nif_export.texturehelper.export_texturing_property(
+                                flags=self.nif_export.get_n_apply_mode_from_b_blend_type('MIX') << 1,
+                                applymode=self.nif_export.get_n_apply_mode_from_b_blend_type('MIX'),
+                                b_mat=b_mat, b_obj=b_obj)
+                            self.nif_export.objecthelper.register_block(n_nitextureprop)
+                            trishape.add_property(n_nitextureprop)
+                            self.nif_export.animationhelper.texture_animation.export_texture_transform_controller(
+                                b_mat, n_nitextureprop)
             elif NifOp.props.game == 'SKYRIM':
                 if b_mat:
                     bsshader = self.nif_export.texturehelper.export_bs_shader_property(b_obj, b_mat)

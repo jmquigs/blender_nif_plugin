@@ -62,7 +62,9 @@ class UPBExtraDataAdd(Operator):
     
     def execute(self, context):
         b_obj = context.active_object
-        b_obj.niftools.extra_data_store.extra_data.add()
+        b_extra = b_obj.niftools.extra_data_store.extra_data.add()
+        b_extra.name = 'UPB'
+        b_extra.sub_class = 'NiStringExtraData'
         return {'FINISHED'}
 
 

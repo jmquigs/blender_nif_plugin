@@ -61,8 +61,18 @@ class ObjectShader(Panel):
         
         row.prop(nif_obj_props, "bs_shadertype")
         
-        if nif_obj_props.bs_shadertype == 'BSShaderPPLightingProperty':
+        if nif_obj_props.bs_shadertype in ('BSShaderPPLightingProperty', 'BSShaderNoLightingProperty'):
             row.prop(nif_obj_props, "bsspplp_shaderobjtype")
+            row.prop(nif_obj_props, "bs_shader_flags_2")
+            row.prop(nif_obj_props, "bs_envmap_scale")
+            if nif_obj_props.bs_shadertype == 'BSShaderPPLightingProperty':
+                row.prop(nif_obj_props, "bs_env_map_texture")
+                row.prop(nif_obj_props, "bs_env_mask_texture")
+            if nif_obj_props.bs_shadertype == 'BSShaderNoLightingProperty':
+                row.prop(nif_obj_props, "nl_falloff_start_angle")
+                row.prop(nif_obj_props, "nl_falloff_stop_angle")
+                row.prop(nif_obj_props, "nl_falloff_start_opacity")
+                row.prop(nif_obj_props, "nl_falloff_stop_opacity")
                     
             row.prop(nif_obj_props, "sf_alpha_texture")
             row.prop(nif_obj_props, "sf_decal_single_pass")

@@ -126,6 +126,28 @@ class ObjectProperty(PropertyGroup):
             default=0
         )
 
+        cls.objectflags_upper = IntProperty(
+            name='Object Flags (upper 16 bits)',
+            description='Upper 16 bits of the object flags (Fallout 3 and later; unknown short 1 in nif.xml)',
+            default=8,
+            min=0,
+            max=0xFFFF
+        )
+
+        cls.billboard_mode = EnumProperty(
+            name='Billboard Mode',
+            description='Billboard mode of a NiBillboardNode (an empty with a Track To constraint)',
+            items=[(item, item, "", i) for i, item in enumerate(NifFormat.BillboardMode._enumkeys)],
+            default='ALWAYS_FACE_CAMERA'
+        )
+
+        cls.prn = StringProperty(
+            name='Prn',
+            description='Parent node to attach the nif to (Prn string extra data of the root, '
+                        'e.g. Weapon); read from the top-level objects',
+            default=''
+        )
+
         cls.bsxflags = IntProperty(
             name='BSX Flags',
             description='Controls animation and collision',

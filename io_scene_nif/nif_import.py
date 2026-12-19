@@ -222,6 +222,8 @@ class NifImport(NifCommon):
         self.bsxflags = self.objecthelper.import_bsxflag_data(root_block)
         self.upbflags = self.objecthelper.import_upbflag_data(root_block)
         self.objectflags = root_block.flags
+        # extra data of the root is handled by the root import, not stored per object
+        self.root_block = root_block
         
         if isinstance(root_block, NifFormat.BSFadeNode):
             self.root_ninode = 'BSFadeNode'
@@ -239,6 +241,7 @@ class NifImport(NifCommon):
             NifLog.debug("{0} is an armature root".format(root_block.name))
             b_obj = self.import_branch(root_block)
             b_obj.niftools.objectflags = root_block.flags
+            b_obj.niftools.objectflags_upper = root_block.unknown_short_1
 
         elif self.is_grouping_node(root_block):
             # special case 2: root node is grouping node
@@ -291,6 +294,17 @@ class NifImport(NifCommon):
         if self.root_ninode:
             b_obj.niftools.rootnode = self.root_ninode
 
+        # parent node to attach the nif to; kept on the top-level objects
+        for n_extra in root_block.get_extra_datas():
+            if isinstance(n_extra, NifFormat.NiStringExtraData) and n_extra.name == b'Prn':
+                prn = n_extra.string_data.decode()
+                for b_name, n_block in self.dict_blocks.items():
+                    b_top_obj = bpy.data.objects.get(b_name)
+                    if b_top_obj and b_top_obj.parent is None:
+                        b_top_obj.niftools.prn = prn
+                if b_obj:
+                    b_obj.niftools.prn = prn
+
         # store original names for re-export
         if self.dict_names:
             self.armaturehelper.store_names()
@@ -341,6 +355,8 @@ class NifImport(NifCommon):
             self.active_obj_name = niBlock.name.decode()
             b_obj = self.import_mesh(niBlock)
             b_obj.niftools.objectflags = niBlock.flags
+            b_obj.niftools.objectflags_upper = niBlock.unknown_short_1
+            self.import_string_extra_datas(niBlock, b_obj)
 
             if niBlock.properties:
                 for b_prop in niBlock.properties:
@@ -441,6 +457,7 @@ class NifImport(NifCommon):
   
                     
                     b_obj.name = self.import_name(niBlock)
+                    self.import_string_extra_datas(niBlock, b_obj)
                     
                     # skinning? add armature modifier
                     if any(child.skin_instance
@@ -546,6 +563,9 @@ class NifImport(NifCommon):
                     NifLog.warn("Constraint for billboard node on {0} added but target not set due to transform bug. Set target to Camera manually.".format(b_obj))
                 constr.track_axis = 'TRACK_Z'
                 constr.up_axis = 'UP_Y'
+                if niBlock.billboard_mode in NifFormat.BillboardMode._enumvalues:
+                    b_obj.niftools.billboard_mode = NifFormat.BillboardMode._enumkeys[
+                        NifFormat.BillboardMode._enumvalues.index(niBlock.billboard_mode)]
                 # yields transform bug!
                 # constr[Blender.Constraint.Settings.TARGET] = obj
 
@@ -587,14 +607,27 @@ class NifImport(NifCommon):
         return None
     
     def import_shader_types(self, b_obj, b_prop):
-        if isinstance(b_prop, NifFormat.BSShaderPPLightingProperty):
-            b_obj.niftools_shader.bs_shadertype = 'BSShaderPPLightingProperty'
+        if isinstance(b_prop, (NifFormat.BSShaderPPLightingProperty, NifFormat.BSShaderNoLightingProperty)):
+            b_shader = b_obj.niftools_shader
+            b_shader.bs_shadertype = b_prop.__class__.__name__
             sf_type = NifFormat.BSShaderType._enumvalues.index(b_prop.shader_type)
-            b_obj.niftools_shader.bsspplp_shaderobjtype = NifFormat.BSShaderType._enumkeys[sf_type]
+            b_shader.bsspplp_shaderobjtype = NifFormat.BSShaderType._enumkeys[sf_type]
             for b_flag_name in b_prop.shader_flags._names:
                 sf_index = b_prop.shader_flags._names.index(b_flag_name)
                 if b_prop.shader_flags._items[sf_index]._value == 1:
-                    b_obj.niftools_shader[b_flag_name] = True
+                    b_shader[b_flag_name] = True
+            b_shader.bs_shader_flags_2 = b_prop.unknown_int_2
+            b_shader.bs_envmap_scale = b_prop.envmap_scale
+            if isinstance(b_prop, NifFormat.BSShaderPPLightingProperty) and b_prop.texture_set:
+                n_textures = b_prop.texture_set.textures
+                if len(n_textures) > 5:
+                    b_shader.bs_env_map_texture = n_textures[4].decode()
+                    b_shader.bs_env_mask_texture = n_textures[5].decode()
+            if isinstance(b_prop, NifFormat.BSShaderNoLightingProperty):
+                b_shader.nl_falloff_start_angle = b_prop.unknown_float_2
+                b_shader.nl_falloff_stop_angle = b_prop.unknown_float_3
+                b_shader.nl_falloff_start_opacity = b_prop.unknown_float_4
+                b_shader.nl_falloff_stop_opacity = b_prop.unknown_float_5
                 
         if isinstance(b_prop, NifFormat.BSLightingShaderProperty):
             b_obj.niftools_shader.bs_shadertype = 'BSLightingShaderProperty'
@@ -674,6 +707,19 @@ class NifImport(NifCommon):
         NifLog.debug("Selected unique name {0}".format(shortName))
         return shortName
 
+    def import_string_extra_datas(self, niBlock, b_obj):
+        """Store the NiStringExtraData of a node or shape (such as UPB) in the
+        object's extra data list, for export. The root's extra data is handled
+        separately (BSX, UPB, Prn)."""
+        if niBlock is getattr(self, 'root_block', None):
+            return
+        for n_extra in niBlock.get_extra_datas():
+            if isinstance(n_extra, NifFormat.NiStringExtraData):
+                b_extra = b_obj.niftools.extra_data_store.extra_data.add()
+                b_extra.name = n_extra.name.decode()
+                b_extra.data = n_extra.string_data.decode()
+                b_extra.sub_class = 'NiStringExtraData'
+
     def import_empty(self, niBlock):
         """Creates and returns a grouping empty."""
         shortname = self.import_name(niBlock)
@@ -685,6 +731,8 @@ class NifImport(NifCommon):
         bpy.context.scene.objects.link(b_empty)
         b_empty.niftools.bsxflags = self.bsxflags
         b_empty.niftools.objectflags = niBlock.flags
+        b_empty.niftools.objectflags_upper = niBlock.unknown_short_1
+        self.import_string_extra_datas(niBlock, b_empty)
         return b_empty
 
     def import_mesh(self, niBlock,
@@ -788,8 +836,10 @@ class NifImport(NifCommon):
                         niBlock, NifFormat.BSLightingShaderProperty)
         n_effect_shader_prop = nif_utils.find_property(
                         niBlock, NifFormat.BSEffectShaderProperty)
+        n_nolighting_prop = nif_utils.find_property(
+                        niBlock, NifFormat.BSShaderNoLightingProperty)
 
-        if n_mat_prop or n_shader_prop or n_effect_shader_prop:
+        if n_mat_prop or n_shader_prop or n_effect_shader_prop or n_nolighting_prop:
             # Texture
             n_texture_prop = None
             if n_uvco:
@@ -869,7 +919,8 @@ class NifImport(NifCommon):
                                             textureEffect, n_wire_prop,
                                             bsShaderProperty,
                                             bsEffectShaderProperty,
-                                            extra_datas)
+                                            extra_datas,
+                                            n_nolighting_prop)
 
             # XXX todo: merge this call into import_material
             self.animationhelper.material_animation.import_material_controllers(material, niBlock)

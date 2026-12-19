@@ -269,6 +269,9 @@ class NifExport(NifCommon):
             # export the root node (the name is fixed later to avoid confusing the
             # exporter with duplicate names)
             root_block = self.objecthelper.export_node(None, None, '')
+            if NifOp.props.game in ('OBLIVION', 'FALLOUT_3', 'SKYRIM'):
+                # default node flags, as for the other nodes
+                root_block.flags = 0x000E
 
             # TODO Move to object system and redo
             # export objects
@@ -497,7 +500,17 @@ class NifExport(NifCommon):
 
             # export weapon location
             if NifOp.props.game in ('OBLIVION', 'FALLOUT_3', 'SKYRIM'):
-                if self.EXPORT_OB_PRN != "NONE":
+                # parent node from the top-level objects (imported from the root's Prn)
+                b_prns = sorted(set(root_object.niftools.prn for root_object in root_objects
+                                    if root_object.niftools.prn))
+                if len(b_prns) > 1:
+                    NifLog.warn("Top-level objects have different Prn values {0}; using '{1}'.".format(b_prns, b_prns[0]))
+                if b_prns:
+                    prn = self.objecthelper.create_block("NiStringExtraData")
+                    prn.name = 'Prn'
+                    prn.string_data = b_prns[0].encode()
+                    root_block.add_extra_data(prn)
+                elif self.EXPORT_OB_PRN != "NONE":
                     # add string extra data
                     prn = self.objecthelper.create_block("NiStringExtraData")
                     prn.name = 'Prn'

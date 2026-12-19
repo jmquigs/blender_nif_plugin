@@ -61,9 +61,13 @@ class ObjectPanel(Panel):
         row.prop(nif_obj_props, "rootnode")
         row.prop(nif_obj_props, "bsnumuvset")
         row.prop(nif_obj_props, "upb")
+        row.prop(nif_obj_props, "prn")
         row.prop(nif_obj_props, "bsxflags")
         row.prop(nif_obj_props, "consistency_flags")
         row.prop(nif_obj_props, "objectflags")
+        row.prop(nif_obj_props, "objectflags_upper")
+        if any(constr.type == 'TRACK_TO' for constr in context.object.constraints):
+            row.prop(nif_obj_props, "billboard_mode")
         row.prop(nif_obj_props, "longname")
         
 

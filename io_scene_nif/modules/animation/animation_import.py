@@ -143,6 +143,22 @@ class AnimationHelper():
                 fcurve.extrapolation = 'CONSTANT'
     
     
+    @staticmethod
+    def get_controller_data(n_ctrl):
+        """Return the key data of a controller: from its interpolator (newer
+        versions, such as Fallout 3) or directly from the controller (older
+        versions). For NiBoolData, NiFloatData and NiPosData the KeyGroup is
+        returned. Returns None if there is no data."""
+        n_data = None
+        n_ipol = getattr(n_ctrl, 'interpolator', None)
+        if n_ipol is not None:
+            n_data = getattr(n_ipol, 'data', None)
+        if n_data is None:
+            n_data = getattr(n_ctrl, 'data', None)
+        if isinstance(n_data, (NifFormat.NiBoolData, NifFormat.NiFloatData, NifFormat.NiPosData)):
+            return n_data.data
+        return n_data
+
     def add_key(self, fcurves, t, key, interp):
         """
         Add a key (len=n) to a set of fcurves (len=n) at the given frame. Set the key's interpolation to interp.
@@ -210,11 +226,12 @@ class AnimationHelper():
             return
         # calculate FPS
         key_times = sorted(set(key_times))
-        lowest_diff = sum(abs(int(time * fps + 0.5) - (time * fps))
+        # (round, not int(x + 0.5), which is wrong for negative key times)
+        lowest_diff = sum(abs(round(time * fps) - (time * fps))
                           for time in key_times)
         # for test_fps in range(1,120): #disabled, used for testing
         for test_fps in [20, 24, 25, 30, 35]:
-            diff = sum(abs(int(time * test_fps + 0.5)-(time * test_fps))
+            diff = sum(abs(round(time * test_fps) - (time * test_fps))
                        for time in key_times)
             if diff < lowest_diff:
                 lowest_diff = diff
@@ -233,14 +250,17 @@ class ObjectAnimation():
         """Import vis controller for blender object."""
         
         n_vis_ctrl = nif_utils.find_controller(n_node, NifFormat.NiVisController)
-        if not(n_vis_ctrl and n_vis_ctrl.data):
+        if not n_vis_ctrl:
+            return
+        n_vis_data = self.nif_import.animationhelper.get_controller_data(n_vis_ctrl)
+        if not n_vis_data:
             return
         NifLog.info("Importing vis controller")
         
         b_obj_action = self.nif_import.animationhelper.create_action( b_obj, b_obj.name + "-Anim")
 
         fcurves = self.nif_import.animationhelper.create_fcurves(b_obj_action, "hide", (0,), n_vis_ctrl.flags)
-        for key in n_vis_ctrl.data.keys:
+        for key in n_vis_data.keys:
             self.nif_import.animationhelper.add_key(fcurves, key.time, (key.value, ), "CONSTANT")
 
     def morph_mesh(self, b_mesh, baseverts, morphverts, v_map):
@@ -363,41 +383,101 @@ class MaterialAnimation():
             self.import_material_alpha_controller(b_material, n_material)
             for b_channel, n_target_color in (("niftools.ambient_color", NifFormat.TargetColor.TC_AMBIENT), 
                                               ("diffuse_color", NifFormat.TargetColor.TC_DIFFUSE),
-                                              ("specular_color", NifFormat.TargetColor.TC_SPECULAR)):
+                                              ("specular_color", NifFormat.TargetColor.TC_SPECULAR),
+                                              ("niftools.emissive_color", NifFormat.TargetColor.TC_SELF_ILLUM)):
                 self.import_material_color_controller(b_material, n_material, b_channel, n_target_color)
             
         self.import_material_uv_controller(b_material, n_geom)
+        n_texprop = nif_utils.find_property(n_geom, NifFormat.NiTexturingProperty)
+        if n_texprop:
+            self.import_texture_transform_controllers(b_material, n_texprop)
         
     def import_material_alpha_controller(self, b_material, n_material):
         # find alpha controller
         n_alphactrl = nif_utils.find_controller(n_material, NifFormat.NiAlphaController)
-        if not(n_alphactrl and n_alphactrl.data):
+        if not n_alphactrl:
+            return
+        n_keygroup = self.nif_import.animationhelper.get_controller_data(n_alphactrl)
+        if not n_keygroup:
             return
         NifLog.info("Importing alpha controller")
         
-        b_mat_action = self.nif_import.animationhelper.create_action( b_material, "MaterialAction")
+        b_mat_action = self.nif_import.animationhelper.create_action(b_material, b_material.name + "-MaterialAction")
         fcurves = self.nif_import.animationhelper.create_fcurves(b_mat_action, "alpha", (0,), n_alphactrl.flags)
-        interp = self.nif_import.animationhelper.get_b_interp_from_n_interp( n_alphactrl.data.data.interpolation)
-        for key in n_alphactrl.data.data.keys:
+        interp = self.nif_import.animationhelper.get_b_interp_from_n_interp(n_keygroup.interpolation)
+        for key in n_keygroup.keys:
             self.nif_import.animationhelper.add_key(fcurves, key.time, (key.value, ), interp)
 
     def import_material_color_controller(self, b_material, n_material, b_channel, n_target_color):
         # find material color controller with matching target color
         for ctrl in n_material.get_controllers():
             if isinstance(ctrl, NifFormat.NiMaterialColorController):
-                if ctrl.get_target_color() == n_target_color:
+                # pyffi's get_target_color mixes in the flags, which hold other
+                # bits in newer versions, so read the field matching the version
+                if self.nif_import.data.version >= 0x0A010000:
+                    ctrl_target_color = ctrl.target_color
+                else:
+                    ctrl_target_color = (ctrl.flags >> 4) & 3
+                if ctrl_target_color == n_target_color:
                     n_matcolor_ctrl = ctrl
                     break
         else:
             return
-        NifLog.info("Importing material color controller for target color {0} into blender channel {0}".format(n_target_color, b_channel))
+        n_keygroup = self.nif_import.animationhelper.get_controller_data(n_matcolor_ctrl)
+        if not n_keygroup:
+            return
+        NifLog.info("Importing material color controller for target color {0} into blender channel {1}".format(n_target_color, b_channel))
         # import data as curves
-        b_mat_action = self.nif_import.animationhelper.create_action( b_material, "MaterialAction")
+        b_mat_action = self.nif_import.animationhelper.create_action(b_material, b_material.name + "-MaterialAction")
         
         fcurves = self.nif_import.animationhelper.create_fcurves(b_mat_action, b_channel, range(3), n_matcolor_ctrl.flags)
-        interp = self.nif_import.animationhelper.get_b_interp_from_n_interp( n_matcolor_ctrl.data.data.interpolation)
-        for key in n_matcolor_ctrl.data.data.keys:
+        interp = self.nif_import.animationhelper.get_b_interp_from_n_interp(n_keygroup.interpolation)
+        for key in n_keygroup.keys:
             self.nif_import.animationhelper.add_key(fcurves, key.time, key.value.as_list(), interp)
+
+    @staticmethod
+    def get_base_texture_slot_index(b_material):
+        """Index of the texture slot holding the base (diffuse) texture, or None."""
+        for i, b_texslot in enumerate(b_material.texture_slots):
+            if b_texslot and b_texslot.use_map_color_diffuse:
+                return i
+        return None
+
+    def import_texture_transform_controllers(self, b_material, n_texprop):
+        """Import NiTextureTransformControllers on a NiTexturingProperty as
+        animation of the texture slot's offset and scale. The conversion is the
+        one of TextureHelper.import_tex_desc_transform: blender offset x is nif
+        translation u, blender offset y is minus nif translation v."""
+        for n_ctrl in n_texprop.get_controllers():
+            if not isinstance(n_ctrl, NifFormat.NiTextureTransformController):
+                continue
+            if n_ctrl.texture_slot != NifFormat.TexType.BASE_MAP:
+                NifLog.warn("Texture transform controller on texture slot {0} is not supported, "
+                            "only the base texture.".format(n_ctrl.texture_slot))
+                continue
+            operations = {
+                NifFormat.TexTransform.TT_TRANSLATE_U: ("offset", 0, 1.0),
+                NifFormat.TexTransform.TT_TRANSLATE_V: ("offset", 1, -1.0),
+                NifFormat.TexTransform.TT_SCALE_U: ("scale", 0, 1.0),
+                NifFormat.TexTransform.TT_SCALE_V: ("scale", 1, 1.0)}
+            if n_ctrl.operation not in operations:
+                NifLog.warn("Texture transform controller operation {0} is not supported.".format(n_ctrl.operation))
+                continue
+            data_path, array_index, sign = operations[n_ctrl.operation]
+            slot_index = self.get_base_texture_slot_index(b_material)
+            if slot_index is None:
+                NifLog.warn("Material {0} has no base texture slot for its texture transform controller.".format(b_material.name))
+                continue
+            n_keygroup = self.nif_import.animationhelper.get_controller_data(n_ctrl)
+            if not n_keygroup:
+                continue
+            NifLog.info("Importing texture transform controller ({0})".format(n_ctrl.operation))
+            b_mat_action = self.nif_import.animationhelper.create_action(b_material, b_material.name + "-MaterialAction")
+            fcurves = self.nif_import.animationhelper.create_fcurves(
+                b_mat_action, "texture_slots[{0}].{1}".format(slot_index, data_path), (array_index,), n_ctrl.flags)
+            interp = self.nif_import.animationhelper.get_b_interp_from_n_interp(n_keygroup.interpolation)
+            for key in n_keygroup.keys:
+                self.nif_import.animationhelper.add_key(fcurves, key.time, (sign * key.value, ), interp)
 
     def import_material_uv_controller(self, b_material, n_geom):
         """Import UV controller data."""
@@ -407,7 +487,7 @@ class MaterialAnimation():
             return
         NifLog.info("Importing UV controller")
         
-        b_mat_action = self.nif_import.animationhelper.create_action( b_material, "MaterialAction")
+        b_mat_action = self.nif_import.animationhelper.create_action(b_material, b_material.name + "-MaterialAction")
         
         dtypes = ("offset", 0), ("offset", 1), ("scale", 0), ("scale", 1)
         for n_uvgroup, (data_path, array_ind) in zip(n_ctrl.data.uv_groups, dtypes):
