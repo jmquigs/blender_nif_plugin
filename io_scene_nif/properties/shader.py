@@ -41,6 +41,9 @@ import bpy
 from bpy.props import (PointerProperty,
                        BoolProperty,
                        EnumProperty,
+                       FloatProperty,
+                       IntProperty,
+                       StringProperty,
                        )
 from bpy.types import PropertyGroup
 from pyffi.formats.nif import NifFormat
@@ -63,7 +66,8 @@ class ShaderProps(PropertyGroup):
                 ('BSShaderProperty', 'BS Shader Property', "", 1),
                 ('BSShaderPPLightingProperty', 'BS Shader PP Lighting Property', "", 2),
                 ('BSLightingShaderProperty', 'BS Lighting Shader Property', "", 3),
-                ('BSEffectShaderProperty', 'BS Effect Shader Property', "", 4)
+                ('BSEffectShaderProperty', 'BS Effect Shader Property', "", 4),
+                ('BSShaderNoLightingProperty', 'BS Shader No Lighting Property', "", 5)
             )
         )
 
@@ -79,6 +83,57 @@ class ShaderProps(PropertyGroup):
             description='Type of object linked to shader',
             items=[(item, item, "", i) for i, item in enumerate(NifFormat.BSLightingShaderPropertyShaderType._enumkeys)],
             # default = 'SHADER_DEFAULT'
+        )
+
+        # Fallout 3 BSShaderLightingProperty fields (PP lighting and no lighting shaders);
+        # defaults are the nif.xml defaults
+        cls.bs_shader_flags_2 = IntProperty(
+            name='Shader Flags 2',
+            description='Second shader flag word (unknown int 2 in nif.xml)',
+            default=1,
+            min=0
+        )
+
+        cls.bs_envmap_scale = FloatProperty(
+            name='Environment Map Scale',
+            default=1.0
+        )
+
+        # Fallout 3 BSShaderPPLightingProperty texture set slots 4 and 5, as nif
+        # texture paths (cube maps cannot be shown as blender texture slots)
+        cls.bs_env_map_texture = StringProperty(
+            name='Environment Map',
+            description='Environment (cube) map texture path, texture set slot 4, e.g. textures\\effects\\ShinyBright_e.dds',
+            default=''
+        )
+
+        cls.bs_env_mask_texture = StringProperty(
+            name='Environment Mask',
+            description='Environment map mask texture path, texture set slot 5',
+            default=''
+        )
+
+        # Fallout 3 BSShaderNoLightingProperty falloff (unknown floats 2-5 in nif.xml)
+        cls.nl_falloff_start_angle = FloatProperty(
+            name='Falloff Start Angle',
+            description='Cosine of the view angle where the falloff starts',
+            default=1.0
+        )
+
+        cls.nl_falloff_stop_angle = FloatProperty(
+            name='Falloff Stop Angle',
+            description='Cosine of the view angle where the falloff stops',
+            default=0.0
+        )
+
+        cls.nl_falloff_start_opacity = FloatProperty(
+            name='Falloff Start Opacity',
+            default=1.0
+        )
+
+        cls.nl_falloff_stop_opacity = FloatProperty(
+            name='Falloff Stop Opacity',
+            default=0.0
         )
 
         cls.sf_specular = BoolProperty(

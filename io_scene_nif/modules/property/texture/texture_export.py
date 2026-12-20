@@ -90,10 +90,15 @@ class TextureHelper:
             # TODO: FIXME:
             b_s_type = NifFormat.BSShaderType._enumkeys.index(b_obj.niftools_shader.bsspplp_shaderobjtype)
             bsshader.shader_type = NifFormat.BSShaderType._enumvalues[b_s_type]
+            bsshader.unknown_int_2 = b_obj.niftools_shader.bs_shader_flags_2
+            bsshader.envmap_scale = b_obj.niftools_shader.bs_envmap_scale
 
             # Shader Flags
             if hasattr(bsshader, 'shader_flags'):
                 self.export_shader_flags(b_obj, bsshader)
+
+        if b_obj.niftools_shader.bs_shadertype == 'BSShaderNoLightingProperty':
+            return self.export_bs_shader_no_lighting_property(b_obj)
 
         if b_obj.niftools_shader.bs_shadertype == 'BSLightingShaderProperty':
             bsshader = NifFormat.BSLightingShaderProperty()
@@ -200,6 +205,10 @@ class TextureHelper:
             texset.textures[2] = self.texture_writer.export_texture_filename(self.glow_mtex.texture)
         if self.detail_mtex:
             texset.textures[3] = self.texture_writer.export_texture_filename(self.detail_mtex.texture)
+        if b_obj.niftools_shader.bs_shadertype == 'BSShaderPPLightingProperty':
+            # environment map and its mask are kept as nif paths on the object
+            texset.textures[4] = b_obj.niftools_shader.bs_env_map_texture.encode()
+            texset.textures[5] = b_obj.niftools_shader.bs_env_mask_texture.encode()
 
         if b_obj.niftools_shader.bs_shadertype == 'BSLightingShaderProperty':
             texset.num_textures = 9
@@ -215,6 +224,26 @@ class TextureHelper:
 
         return bsshader
 
+    def export_bs_shader_no_lighting_property(self, b_obj):
+        """Export a BSShaderNoLightingProperty (Fallout 3 effect shader). Its
+        file name is the base texture; determine_texture_types must have run."""
+        b_shader = b_obj.niftools_shader
+        bsshader = NifFormat.BSShaderNoLightingProperty()
+        b_s_type = NifFormat.BSShaderType._enumkeys.index(b_shader.bsspplp_shaderobjtype)
+        bsshader.shader_type = NifFormat.BSShaderType._enumvalues[b_s_type]
+        self.export_shader_flags(b_obj, bsshader)
+        bsshader.unknown_int_2 = b_shader.bs_shader_flags_2
+        bsshader.envmap_scale = b_shader.bs_envmap_scale
+        if self.base_mtex:
+            bsshader.file_name = self.texture_writer.export_texture_filename(self.base_mtex.texture)
+        else:
+            NifLog.warn("Object '{0}' uses BSShaderNoLightingProperty but has no base texture.".format(b_obj.name))
+        bsshader.unknown_float_2 = b_shader.nl_falloff_start_angle
+        bsshader.unknown_float_3 = b_shader.nl_falloff_stop_angle
+        bsshader.unknown_float_4 = b_shader.nl_falloff_start_opacity
+        bsshader.unknown_float_5 = b_shader.nl_falloff_stop_opacity
+        return bsshader
+
     def export_texturing_property(self, flags=0x0001, applymode=None, b_mat=None, b_obj=None):
         """Export texturing property."""
 
@@ -224,7 +253,8 @@ class TextureHelper:
 
         texprop.flags = flags
         texprop.apply_mode = applymode
-        texprop.texture_count = 7
+        # Fallout 3 (20.2.0.7) nifs count 9 texture slots, older ones 7
+        texprop.texture_count = 9 if NifOp.props.game == 'FALLOUT_3' else 7
 
         self.export_texture_shader_effect(texprop)
         self.export_nitextureprop_tex_descs(texprop)
@@ -245,6 +275,8 @@ class TextureHelper:
             self.texture_writer.export_tex_desc(texdesc=texprop.base_texture,
                                                 uvlayers=self.nif_export.dict_mesh_uvlayers,
                                                 b_mat_texslot=self.base_mtex)
+            self.texture_writer.export_tex_desc_transform(texdesc=texprop.base_texture,
+                                                          b_mat_texslot=self.base_mtex)
             # check for texture flip definition
             try:
                 fliptxt = Blender.Text.Get(basemtex.texture.name)

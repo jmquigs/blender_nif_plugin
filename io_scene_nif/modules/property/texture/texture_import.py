@@ -86,6 +86,7 @@ class Texture():
             self.has_diffusetex = True
             self.diffuse_map = self.import_image_texture(b_mat,
                                                          n_textureDesc.base_texture)
+            self.import_tex_desc_transform(self.diffuse_map, n_textureDesc.base_texture)
 
         if n_textureDesc.has_bump_map_texture:
             self.has_bumptex = True
@@ -116,6 +117,21 @@ class Texture():
             self.has_detailtex = True
             self.detail_map = self.import_image_texture(b_mat,
                                                         n_textureDesc.base_texture)
+
+    @staticmethod
+    def import_tex_desc_transform(b_mat_texslot, n_tex_desc):
+        """Import the texture transform of a tex desc into the texture slot's
+        offset and scale. Nif v runs opposite to blender v, so blender offset y
+        is minus nif translation v. TextureWriter.export_tex_desc_transform is
+        the inverse."""
+        if not getattr(n_tex_desc, 'has_texture_transform', False):
+            return
+        b_mat_texslot.offset.x = n_tex_desc.translation.u
+        b_mat_texslot.offset.y = -n_tex_desc.translation.v
+        b_mat_texslot.scale.x = n_tex_desc.tiling.u
+        b_mat_texslot.scale.y = n_tex_desc.tiling.v
+        if n_tex_desc.w_rotation:
+            NifLog.warn("Texture rotation ({0}) is not imported.".format(n_tex_desc.w_rotation))
 
     def import_texture_extra_shader(self, b_mat, n_texture_prop, extra_datas):
         # extra texture shader slots
@@ -230,6 +246,13 @@ class Texture():
             self.b_mat = self.import_uv_offset(b_mat, bsShaderProperty)
         if hasattr(bsShaderProperty, 'uv_scale'):
             self.b_mat = self.import_uv_scale(b_mat, bsShaderProperty)
+
+    def import_bsshadernolightingproperty(self, b_mat, n_nolighting_prop):
+        self.reset_textures()
+        ImageTexFile = n_nolighting_prop.file_name.decode()
+        if ImageTexFile:
+            self.has_diffusetex = True
+            self.diffuse_map = self.import_image_texture(b_mat, ImageTexFile)
 
     def import_bseffectshaderproperty(self, b_mat, bsEffectShaderProperty):
         self.reset_textures()

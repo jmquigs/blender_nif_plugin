@@ -53,7 +53,7 @@ class Material():
                           n_alpha_prop, n_specular_prop,
                           textureEffect, n_wire_prop,
                           bsShaderProperty, bsEffectShaderProperty,
-                           extra_datas):
+                          extra_datas, n_nolighting_prop=None):
         """Helper function for import_material. Returns a key that
         uniquely identifies a material from its properties. The key
         ignores the material name as that does not affect the
@@ -67,7 +67,8 @@ class Material():
                 n_wire_prop.get_hash()      if n_wire_prop  else None,
                 bsShaderProperty.get_hash() if bsShaderProperty else None,
                 bsEffectShaderProperty.get_hash() if bsEffectShaderProperty else None,
-                tuple(extra.get_hash()      for extra in extra_datas))
+                tuple(extra.get_hash()      for extra in extra_datas),
+                n_nolighting_prop.get_hash() if n_nolighting_prop else None)
         
     
     def set_alpha(self, b_mat, ShaderProperty, n_alpha_prop):
@@ -88,7 +89,7 @@ class Material():
                         n_alpha_prop, n_specular_prop,
                         textureEffect, n_wire_prop,
                         bsShaderProperty, bsEffectShaderProperty,
-                        extra_datas):
+                        extra_datas, n_nolighting_prop=None):
         
         """Creates and returns a material."""
         # First check if material has been created before.
@@ -97,7 +98,7 @@ class Material():
                                                textureEffect, n_wire_prop,
                                                bsShaderProperty,
                                                bsEffectShaderProperty,
-                                               extra_datas)
+                                               extra_datas, n_nolighting_prop)
         try:
             return self.nif_import.dict_materials[material_hash]                
         except KeyError:
@@ -118,6 +119,10 @@ class Material():
             self.texturehelper.import_bsshaderproperty(b_mat, bsShaderProperty)
         if (bsEffectShaderProperty):
             self.texturehelper.import_bseffectshaderproperty(b_mat, bsEffectShaderProperty)
+        if n_nolighting_prop and not n_texture_prop:
+            # the no lighting shader's file name is its base texture; when the
+            # shape also has a NiTexturingProperty, that holds the same texture
+            self.texturehelper.import_bsshadernolightingproperty(b_mat, n_nolighting_prop)
         if(textureEffect):
             self.texturehelper.import_texture_effect(b_mat, textureEffect)
         

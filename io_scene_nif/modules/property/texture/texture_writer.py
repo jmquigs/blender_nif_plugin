@@ -105,6 +105,41 @@ class TextureWriter():
             texdesc.uv_set = 0 # assume 0 is active layer
 
         texdesc.source = self.export_source_texture(b_mat_texslot.texture)
+        if hasattr(texdesc, 'flags'):
+            # from 20.1.0.3 on, clamp and filter mode are packed into the flags
+            texdesc.flags = (texdesc.clamp_mode << 12) | (texdesc.filter_mode << 8)
+
+    @staticmethod
+    def export_tex_desc_transform(texdesc, b_mat_texslot):
+        """Export the texture slot's offset and scale as the tex desc's texture
+        transform, if they are not the identity or are animated (texture
+        transform controllers need the transform enabled). Inverse of
+        TextureHelper.import_tex_desc_transform: nif translation v is minus
+        blender offset y."""
+        if not hasattr(texdesc, 'has_texture_transform'):
+            return
+        eps = NifOp.props.epsilon
+        offset = b_mat_texslot.offset
+        scale = b_mat_texslot.scale
+        is_identity = (abs(offset[0]) < eps and abs(offset[1]) < eps
+                       and abs(scale[0] - 1.0) < eps and abs(scale[1] - 1.0) < eps)
+        b_mat = b_mat_texslot.id_data
+        is_animated = False
+        if b_mat and b_mat.animation_data and b_mat.animation_data.action:
+            slot_path = b_mat_texslot.path_from_id()
+            is_animated = any(fcu.data_path in (slot_path + ".offset", slot_path + ".scale")
+                              for fcu in b_mat.animation_data.action.fcurves)
+        if is_identity and not is_animated:
+            return
+        texdesc.has_texture_transform = True
+        texdesc.translation.u = offset[0]
+        texdesc.translation.v = -offset[1]
+        texdesc.tiling.u = scale[0]
+        texdesc.tiling.v = scale[1]
+        texdesc.w_rotation = 0.0
+        texdesc.transform_type = 1
+        texdesc.center_offset.u = 0.5
+        texdesc.center_offset.v = 0.5
 
     def export_texture_filename(self, texture):
         """Returns file name from texture.

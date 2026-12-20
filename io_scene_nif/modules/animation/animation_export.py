@@ -48,6 +48,10 @@ from io_scene_nif.utility.nif_logging import NifLog
 from io_scene_nif.utility.nif_global import NifOp
 
     
+# largest float32, used negated as "no value" for interpolator pose values
+FLOAT_MAX = 3.4028234663852886e+38
+
+
 class AnimationHelper():
     
     def __init__(self, parent):
@@ -61,10 +65,19 @@ class AnimationHelper():
         # fill in the non-trivial values
         kfc.flags = 8 # active
         kfc.flags |= self.get_flags_from_fcurves(exp_fcurves)
+        if NifOp.props.game == 'FALLOUT_3':
+            # Fallout 3 controllers have bit 6 set (0x48 cyclic, 0x4C clamped)
+            kfc.flags |= 0x40
         kfc.frequency = 1.0
         kfc.phase = 0.0
-        if not start_frame and not stop_frame:
-            start_frame, stop_frame = fcurves[0].range()
+        if start_frame is None and stop_frame is None:
+            # frame range over all given fcurves (some entries may be None)
+            ranges = [fcu.range() for fcu in exp_fcurves if fcu]
+            if ranges:
+                start_frame = min(r[0] for r in ranges)
+                stop_frame = max(r[1] for r in ranges)
+            else:
+                start_frame = stop_frame = 0
         kfc.start_time = start_frame / self.fps
         kfc.stop_time = stop_frame / self.fps
 
@@ -151,7 +164,16 @@ class AnimationHelper():
             if exp_fcurves:
                 bind_scale, bind_rot, bind_trans = nif_utils.decompose_srt(bind_matrix)
                 bind_rot = bind_rot.to_4x4()
-            start_frame, stop_frame = action.frame_range
+            if action.fcurves:
+                start_frame, stop_frame = action.frame_range
+            elif bone:
+                # an empty armature action (made on import) is no animation:
+                # use the scene range, as for a bone without an action
+                start_frame = bpy.context.scene.frame_start
+                stop_frame = bpy.context.scene.frame_end
+            else:
+                # a controller without keys (blender gives an empty action the range 0-1)
+                start_frame = stop_frame = 0
             
         # we are supposed to export an empty controller
         else:
@@ -424,6 +446,62 @@ class TextureAnimation():
                 %fliptxt.name)
         flip.delta = (flip.stop_time - flip.start_time) / count
 
+    def export_texture_transform_controller(self, b_material, n_texprop):
+        """Export animation of the base texture slot's offset and scale as
+        NiTextureTransformControllers on the NiTexturingProperty (newer nif
+        versions, such as Fallout 3). Blender offset y is minus nif translation
+        v; see MaterialAnimation.import_texture_transform_controllers."""
+        if NifOp.props.animation == 'GEOM_NIF' or self.nif_export.version < 0x0A020000:
+            return
+        if not (b_material and b_material.animation_data and b_material.animation_data.action):
+            return
+        if any(isinstance(n_ctrl, NifFormat.NiTextureTransformController) for n_ctrl in n_texprop.get_controllers()):
+            # texturing property shared with an already exported shape
+            return
+        slot_index = None
+        for i, b_texslot in enumerate(b_material.texture_slots):
+            if b_texslot and b_texslot.use_map_color_diffuse:
+                slot_index = i
+                break
+        if slot_index is None:
+            return
+        operations = ((".offset", 0, NifFormat.TexTransform.TT_TRANSLATE_U, 1.0),
+                      (".offset", 1, NifFormat.TexTransform.TT_TRANSLATE_V, -1.0),
+                      (".scale", 0, NifFormat.TexTransform.TT_SCALE_U, 1.0),
+                      (".scale", 1, NifFormat.TexTransform.TT_SCALE_V, 1.0))
+        data_prefix = "texture_slots[{0}]".format(slot_index)
+        for data_suffix, array_index, n_operation, sign in operations:
+            fcurves = [fcu for fcu in b_material.animation_data.action.fcurves
+                       if fcu.data_path == data_prefix + data_suffix and fcu.array_index == array_index]
+            if not fcurves or not fcurves[0].keyframe_points:
+                continue
+            fcu = fcurves[0]
+            n_ctrl = self.nif_export.objecthelper.create_block("NiTextureTransformController", fcu)
+            n_ipol = self.nif_export.objecthelper.create_block("NiFloatInterpolator", fcu)
+            n_data = self.nif_export.objecthelper.create_block("NiFloatData", fcu)
+            self.nif_export.animationhelper.set_flags_and_timing(n_ctrl, fcurves)
+            n_ctrl.texture_slot = NifFormat.TexType.BASE_MAP
+            n_ctrl.operation = n_operation
+            n_ctrl.interpolator = n_ipol
+            n_ipol.data = n_data
+            # the keys hold the values; mark the pose value as unset
+            n_ipol.float_value = -FLOAT_MAX
+            n_keygroup = n_data.data
+            n_keygroup.num_keys = len(fcu.keyframe_points)
+            n_keygroup.interpolation = self.nif_export.animationhelper.get_n_interp_from_b_interp(
+                fcu.keyframe_points[0].interpolation)
+            if n_keygroup.interpolation == NifFormat.KeyType.QUADRATIC_KEY:
+                # tangents are not exported
+                n_keygroup.interpolation = NifFormat.KeyType.LINEAR_KEY
+            n_keygroup.keys.update_size()
+            for b_point, n_key in zip(fcu.keyframe_points, n_keygroup.keys):
+                b_frame, b_value = b_point.co
+                n_key.arg = n_keygroup.interpolation
+                n_key.time = b_frame / self.nif_export.animationhelper.fps
+                n_key.value = sign * b_value
+            n_texprop.add_controller(n_ctrl)
+
+
 class MaterialAnimation():
     
     def __init__(self, parent):
@@ -450,7 +528,8 @@ class MaterialAnimation():
         colors = (("alpha",                     None),
                   ("niftools.ambient_color",    NifFormat.TargetColor.TC_AMBIENT),
                   ("diffuse_color",             NifFormat.TargetColor.TC_DIFFUSE),
-                  ("specular_color",            NifFormat.TargetColor.TC_SPECULAR))
+                  ("specular_color",            NifFormat.TargetColor.TC_SPECULAR),
+                  ("niftools.emissive_color",   NifFormat.TargetColor.TC_SELF_ILLUM))
         #the actual export
         for b_dtype, n_dtype in colors:
             self.export_material_alpha_color_controller( b_material, n_matprop, b_dtype, n_dtype )
@@ -460,9 +539,10 @@ class MaterialAnimation():
         """Export the material alpha or color controller data."""
         
         #get fcurves
-        fcurves = [fcu for fcu in b_material.animation_data.action.fcurves if b_dtype in fcu.data_path]
+        fcurves = [fcu for fcu in b_material.animation_data.action.fcurves if fcu.data_path == b_dtype]
         if not fcurves:
             return
+        fcurves.sort(key=lambda fcu: fcu.array_index)
         
         #just set the names of the nif data types, main difference between alpha and color
         if b_dtype == "alpha":
@@ -477,7 +557,12 @@ class MaterialAnimation():
         #create the key data
         n_keydata = self.nif_export.objecthelper.create_block(keydata, fcurves)
         n_keydata.data.num_keys = len(fcurves[0].keyframe_points)
-        n_keydata.data.interpolation = NifFormat.KeyType.LINEAR_KEY
+        if len(fcurves[0].keyframe_points) == 1:
+            # a single key holds a constant value (Fallout 3 nifs store
+            # these as single quadratic keys with zero tangents)
+            n_keydata.data.interpolation = NifFormat.KeyType.QUADRATIC_KEY
+        else:
+            n_keydata.data.interpolation = NifFormat.KeyType.LINEAR_KEY
         n_keydata.data.keys.update_size()
         
         #assumption: all curves have same amount of keys and are sampled at the same time
@@ -497,17 +582,34 @@ class MaterialAnimation():
             n_mat_ipol = self.nif_export.objecthelper.create_block( interpolator, fcurves )
             n_mat_ctrl.interpolator = n_mat_ipol
             
-            self.set_flags_and_timing(n_mat_ctrl, fcurves)
+            self.nif_export.animationhelper.set_flags_and_timing(n_mat_ctrl, fcurves)
             #set target color only for color controller
-            if n_dtype:
-                n_mat_ctrl.set_target_color(n_dtype)
-            n_mat_ctrl.data = n_keydata
+            if n_dtype is not None:
+                if self.nif_export.version >= 0x0A010000:
+                    n_mat_ctrl.target_color = n_dtype
+                else:
+                    # older versions keep the target color in flag bits 4-5
+                    n_mat_ctrl.set_target_color(n_dtype)
+            if self.nif_export.version < 0x0A020000:
+                # older versions link the data from the controller
+                n_mat_ctrl.data = n_keydata
             n_mat_ipol.data = n_keydata
+            # the keys hold the values; mark the pose value as unset
+            if b_dtype == "alpha":
+                n_mat_ipol.float_value = -FLOAT_MAX
+            else:
+                n_mat_ipol.point_3_value.x = n_mat_ipol.point_3_value.y = n_mat_ipol.point_3_value.z = -FLOAT_MAX
             # attach block to material property
             n_matprop.add_controller(n_mat_ctrl)
         
     def export_material_uv_controller(self, b_material, n_geom):
         """Export the material UV controller data."""
+
+        if self.nif_export.version >= 0x0A020000:
+            # newer versions (Fallout 3) animate texture coordinates with
+            # NiTextureTransformControllers on the NiTexturingProperty
+            # instead, see TextureAnimation.export_texture_transform_controller
+            return
 
         #get fcurves - a bit more elaborate here so we can zip with the NiUVData later
         #nb. these are actually specific to the texture slot in blender
@@ -545,7 +647,7 @@ class MaterialAnimation():
         # then add the controller so it is exported
         if fcurves[0].keyframe_points:
             n_uvctrl = NifFormat.NiUVController()
-            self.set_flags_and_timing(n_uvctrl, fcurves)
+            self.nif_export.animationhelper.set_flags_and_timing(n_uvctrl, fcurves)
             n_uvctrl.data = n_uvdata
             # attach block to geometry
             n_geom.add_controller(n_uvctrl)
@@ -559,7 +661,7 @@ class ObjectAnimation():
     def export_object_vis_controller(self, n_node, b_obj):
         """Export the visibility controller data."""
         
-        if not b_obj.animation_data and not b_obj.animation_data.action:
+        if not (b_obj.animation_data and b_obj.animation_data.action):
             return
         # get the hide fcurve
         fcurves = [fcu for fcu in b_obj.animation_data.action.fcurves if "hide" in fcu.data_path]
@@ -570,7 +672,12 @@ class ObjectAnimation():
         ###                  should this be driven by version number?
         ###                  we probably don't want both at the same time
         # NiVisData = old style, NiBoolData = new style
-        n_vis_data = self.nif_export.objecthelper.create_block("NiVisData", fcurves)
+        # (NiVisController links NiVisData only up to version 10.1.0.0; newer
+        # versions use NiBoolData through a NiBoolInterpolator)
+        if self.nif_export.version < 0x0A020000:
+            n_vis_data = self.nif_export.objecthelper.create_block("NiVisData", fcurves)
+        else:
+            n_vis_data = NifFormat.NiVisData()
         n_bool_data = self.nif_export.objecthelper.create_block("NiBoolData", fcurves)
         
         # we just leave interpolation at constant
@@ -593,9 +700,12 @@ class ObjectAnimation():
         if fcurves[0].keyframe_points:
             n_vis_ctrl = self.nif_export.objecthelper.create_block("NiVisController", fcurves)
             n_vis_ipol = self.nif_export.objecthelper.create_block("NiBoolInterpolator", fcurves)
-            self.set_flags_and_timing(n_vis_ctrl, fcurves)
+            self.nif_export.animationhelper.set_flags_and_timing(n_vis_ctrl, fcurves)
             n_vis_ctrl.interpolator = n_vis_ipol
-            n_vis_ctrl.data = n_vis_data
+            if self.nif_export.version < 0x0A020000:
+                n_vis_ctrl.data = n_vis_data
             n_vis_ipol.data = n_bool_data
+            # value at rest: the first key
+            n_vis_ipol.bool_value = bool(n_bool_data.data.keys[0].value)
             # attach block to node
             n_node.add_controller(n_vis_ctrl)
