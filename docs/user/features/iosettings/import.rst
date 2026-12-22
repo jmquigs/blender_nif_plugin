@@ -33,6 +33,7 @@ Keyframe File
 .. _user-features-iosettings-import-keyframe:
 
 Keyframe File ( .kf ) is an animation file using keyframe markers
+See :ref:`Keyframe files <user-features-animation-kf>` for how to import and export them.
 A more complex animation file introduced with Skyrim ( .hkx ) is a havok based animation file, not supported by the plugin.
 
 

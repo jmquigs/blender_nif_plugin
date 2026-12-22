@@ -38,10 +38,12 @@
 # ***** END LICENSE BLOCK *****
 
 
+from io_scene_nif import kf_export
 from io_scene_nif.nif_common import NifCommon
 from io_scene_nif.utility import nif_utils
 from io_scene_nif.utility.nif_logging import NifLog
 
+from io_scene_nif.modules.animation import sequence_export
 from io_scene_nif.modules.animation.animation_export import AnimationHelper
 from io_scene_nif.modules.collision.collision_export import bhkshape_export, bound_export
 from io_scene_nif.modules.armature.armature_export import Armature
@@ -144,6 +146,13 @@ class NifExport(NifCommon):
             bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
 
         NifLog.info("Exporting {0}".format(NifOp.props.filepath))
+
+        if NifOp.props.animation == 'ANIM_KF' and NifOp.props.game in kf_export.GAMES:
+            # these only need the armature's action, none of the geometry
+            kf_path = os.path.splitext(NifOp.props.filepath)[0] + ".kf"
+            self.root_blocks = [kf_export.write_kf(kf_path, NifOp.props.game, NifOp.op.version[NifOp.props.game],
+                                                   NifOp.props.scale_correction_export)]
+            return {'FINISHED'}
 
         # TODO:
         '''
@@ -728,7 +737,10 @@ class NifExport(NifCommon):
                             # wipe controller target
                             ctrl.target = None
                 # oblivion
-                elif NifOp.props.game in ('OBLIVION', 'FALLOUT_3', 'CIVILIZATION_IV', 'ZOO_TYCOON_2', 'FREEDOM_FORCE_VS_THE_3RD_REICH'):
+                elif NifOp.props.game in kf_export.GAMES:
+                    kf_root = sequence_export.export_sequence(b_armature, NifOp.props.scale_correction_export)
+                # older versions of the sequence, with controllers instead of interpolators
+                elif NifOp.props.game in ('ZOO_TYCOON_2', 'FREEDOM_FORCE_VS_THE_3RD_REICH'):
                     # TODO [animation] allow for object kf only
                     # create kf root header
                     kf_root = self.objecthelper.create_block("NiControllerSequence")
@@ -741,8 +753,8 @@ class NifExport(NifCommon):
                     kf_root.text_keys = anim_textextra
                     kf_root.cycle_type = NifFormat.CycleType.CYCLE_CLAMP
                     kf_root.frequency = 1.0
-                    kf_root.start_time = bpy.context.scene.frame_start * bpy.context.scene.render.fps
-                    kf_root.stop_time = (bpy.context.scene.frame_end - bpy.context.scene.frame_start) * bpy.context.scene.render.fps
+                    kf_root.start_time = bpy.context.scene.frame_start / bpy.context.scene.render.fps
+                    kf_root.stop_time = bpy.context.scene.frame_end / bpy.context.scene.render.fps
                     # quick hack to set correct target name
                     if b_armature and "Bip01" in b_armature.data.bones:
                         targetname = "Bip01"
