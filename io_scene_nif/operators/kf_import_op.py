@@ -60,6 +60,9 @@ class KfImportOperator(bpy.types.Operator, ImportHelper, NifOperatorCommon):
         default=1.0,
         min=0.01, max=100.0, precision=2)
         
+    #: Default file name extension.
+    filename_ext = ".kf"
+
     #: File name filter for file select dialog.
     filter_glob = bpy.props.StringProperty(
         default="*.kf", options={'HIDDEN'})

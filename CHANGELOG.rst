@@ -1,3 +1,9 @@
+Unreleased
+==========
+
+* Import and export of Oblivion, Fallout 3 and Civilization IV style .kf files
+  for armatures, including import of compressed (B-spline) animations.
+
 Version 2.6.0a3 (3 Jan 2015)
 ============================
 

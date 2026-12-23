@@ -42,6 +42,7 @@ from bisect import bisect_left
 from pyffi.formats.nif import NifFormat
 
 from io_scene_nif.modules import armature
+from io_scene_nif.modules.animation import bspline
 from io_scene_nif.utility import nif_utils
 from io_scene_nif.utility.nif_logging import NifLog
 from io_scene_nif.utility.nif_global import NifOp
@@ -62,6 +63,11 @@ def interpolate(x_out, x_in, y_in):
         i = max(min(i, len(slopes)-1), 0)
         y_out.append(y_in[i] + slopes[i] * (x - x_in[i]) )
     return y_out
+
+def is_valid_pose(values):
+    """Interpolators use -FLT_MAX for pose values which are not set."""
+    # nb. a scale correction may have been applied to -FLT_MAX
+    return all(abs(value) < 1e30 for value in values)
 
 class AnimationHelper():
     
@@ -208,15 +214,9 @@ class AnimationHelper():
                 key_times.extend(key.time for key in kfd.xyz_rotations[0].keys)
                 key_times.extend(key.time for key in kfd.xyz_rotations[1].keys)
                 key_times.extend(key.time for key in kfd.xyz_rotations[2].keys)
-            for kfi in root.tree(block_type=NifFormat.NiBSplineInterpolator):
-                if not kfi.basis_data:
-                    # skip bsplines without basis data (eg bowidle.kf in
-                    # Oblivion)
-                    continue
-                key_times.extend(
-                    point * (kfi.stop_time - kfi.start_time)
-                    / (kfi.basis_data.num_control_points - 2)
-                    for point in range(kfi.basis_data.num_control_points - 2))
+            # nb. B-splines have no key times, they are sampled at every frame
+            if isinstance(root, NifFormat.NiControllerSequence):
+                key_times.append(root.stop_time)
             for uvdata in root.tree(block_type=NifFormat.NiUVData):
                 for uvgroup in uvdata.uv_groups:
                     key_times.extend(key.time for key in uvgroup.keys)
@@ -233,7 +233,8 @@ class AnimationHelper():
         for test_fps in [20, 24, 25, 30, 35]:
             diff = sum(abs(round(time * test_fps) - (time * test_fps))
                        for time in key_times)
-            if diff < lowest_diff:
+            # with few keys several values can fit, do not let rounding errors decide
+            if diff < lowest_diff - 0.001 * len(key_times):
                 lowest_diff = diff
                 fps = test_fps
         NifLog.info("Animation estimated at %i frames per second." % fps)
@@ -512,7 +513,7 @@ class ArmatureAnimation():
     
     def import_kf_standalone(self, kf_root, b_armature_obj, bind_data):
         """
-        Import a kf animation. Needs a suitable armature in blender scene.
+        Import a kf animation as a new action. Needs a suitable armature in blender scene.
         """
 
         NifLog.info("Importing KF tree")
@@ -521,54 +522,113 @@ class ArmatureAnimation():
         if not isinstance(kf_root, NifFormat.NiControllerSequence):
             raise nif_utils.NifError("non-Oblivion .kf import not supported")
 
-        # import text keys
-        self.nif_import.animationhelper.import_text_keys(kf_root)
-        
-        self.nif_import.animationhelper.create_action(b_armature_obj, kf_root.name.decode() )
-        # go over all controlled blocks (NiKeyframeController)
+        animationhelper = self.nif_import.animationhelper
+
+        # always make a new action: different kf files can share a sequence name,
+        # and an action which was imported before may have been edited
+        b_action = bpy.data.actions.new(kf_root.name.decode() or "Sequence")
+        # only one action can be active, so make sure that the others are saved too
+        b_action.use_fake_user = True
+        if not b_armature_obj.animation_data:
+            b_armature_obj.animation_data_create()
+        b_armature_obj.animation_data.action = b_action
+
+        # bones which are not animated by this sequence should be in the rest
+        # pose, not in the last pose of the previous action
+        for b_pose_bone in b_armature_obj.pose.bones:
+            b_pose_bone.matrix_basis = mathutils.Matrix()
+
+        self.import_pose_markers(kf_root, b_action)
+
+        # the cycle type is the same as in the flags of a controller
+        flags = kf_root.cycle_type << 1
+        # go over all controlled blocks
         for controlledblock in kf_root.controlled_blocks:
-            # get bone name
-            bone_name = armature.get_bone_name_for_blender( controlledblock.target_name )
+            # get bone name: older versions have a target name,
+            # newer versions a node name (possibly via the string palette)
+            n_name = controlledblock.target_name or controlledblock.get_node_name()
+            bone_name = armature.get_bone_name_for_blender(n_name)
+            if bone_name not in bind_data:
+                NifLog.warn("Armature has no bone '{0}', skipped its animation.".format(bone_name))
+                continue
+            kfc = controlledblock.controller
+            kfi = controlledblock.interpolator
+            bind = bind_data[bone_name]
+            if isinstance(kfi, (NifFormat.NiTransformInterpolator, NifFormat.NiBSplineTransformInterpolator)):
+                self.import_transform(None, kfi, flags, b_armature_obj, bone_name, *bind, import_pose=True)
+            elif isinstance(kfc, NifFormat.NiKeyframeController):
+                self.import_keyframe_controller(kfc, b_armature_obj, bone_name, *bind)
+            else:
+                NifLog.warn("Unsupported animation on '{0}' ({1}), skipped.".format(
+                    bone_name, controlledblock.get_controller_type().decode() or type(kfi or kfc).__name__))
+                continue
             # import bone priority
-            b_bone = b_armature_obj.data.bones[bone_name]
-            b_bone.niftools_bone.bonepriority = controlledblock.priority
-            # import animation
-            if bone_name in bind_data:
-                niBone_bind_scale, niBone_bind_rot_inv, niBone_bind_trans = bind_data[bone_name]
-                kfc = controlledblock.controller
-                if kfc:
-                    self.import_keyframe_controller(kfc, b_armature_obj, bone_name, niBone_bind_scale, niBone_bind_rot_inv, niBone_bind_trans)
+            b_armature_obj.data.bones[bone_name].niftools_bone.bonepriority = controlledblock.priority
+
+        # set start and end frames
+        b_scene = bpy.context.scene
+        b_scene.frame_start = round(kf_root.start_time * animationhelper.fps)
+        b_scene.frame_end = max(round(kf_root.stop_time * animationhelper.fps), b_scene.frame_start)
+        b_scene.frame_set(b_scene.frame_start)
+        return b_action
+
+    def import_pose_markers(self, kf_root, b_action):
+        """Import the text keys of a sequence as pose markers of the action.
+        A text key with several lines becomes several markers on one frame."""
+        if not kf_root.text_keys:
+            return
+        for key in kf_root.text_keys.text_keys:
+            frame = round(key.time * self.nif_import.animationhelper.fps)
+            for line in key.value.decode("latin-1").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                b_marker = b_action.pose_markers.new(line)
+                b_marker.frame = frame
+                if b_marker.name != line:
+                    NifLog.warn("Text key '{0}' is too long for Blender, truncated to '{1}'.".format(line, b_marker.name))
     
     def import_keyframe_controller(self, kfc, b_obj, bone_name=None, niBone_bind_scale=None, niBone_bind_rot_inv=None, niBone_bind_trans=None):
+        # old style: data directly on controller
+        # new style: data via interpolator
+        self.import_transform(kfc.data, kfc.interpolator, kfc.flags, b_obj, bone_name,
+                              niBone_bind_scale, niBone_bind_rot_inv, niBone_bind_trans)
+
+    def import_transform(self, kfd, kfi, flags, b_obj, bone_name=None, niBone_bind_scale=None, niBone_bind_rot_inv=None, niBone_bind_trans=None, import_pose=False):
+        """Import keyframe data and/or a transform interpolator into the active
+        action of b_obj. With import_pose, channels without keys get a single
+        key with the pose of the interpolator, if it has any."""
         b_action = b_obj.animation_data.action
         
         if bone_name:
             b_obj = b_obj.pose.bones[bone_name]
-            
-        # old style: data directly on controller
-        kfd = kfc.data
-        # new style: data via interpolator
-        kfi = kfc.interpolator
         
+        n_pose = kfi if import_pose else None
         translations = []
         scales = []
         rotations = []
         eulers = []
+        interp_rot = interp_loc = interp_scale = "LINEAR"
 
-        #TODO: test interpolators
         # B-spline curve import
-        if isinstance(kfi, NifFormat.NiBSplineInterpolator):
-            times = list(kfi.get_times())
+        if isinstance(kfi, NifFormat.NiBSplineTransformInterpolator):
+            # the control points are not on the curve, so sample it at every frame
+            times = bspline.get_sample_times(kfi.start_time, kfi.stop_time, self.nif_import.animationhelper.fps)
             
-            translations = zip( times, list(kfi.get_translations()) )
-            scales = zip( times, list(kfi.get_scales()) )
-            rotations = zip( times, list(kfi.get_rotations()) )
-            
-            #TODO: get these from interpolator?
-            interp_rot = "LINEAR"
-            interp_loc = "LINEAR"
-            interp_scale = "LINEAR"
-            return
+            def sample(points):
+                return bspline.sample(list(points), kfi.start_time, kfi.stop_time, times)
+            for t, val in sample(kfi.get_translations()):
+                vec = NifFormat.Vector3()
+                vec.x, vec.y, vec.z = val
+                translations.append((t, vec))
+            scales = [(t, val[0]) for t, val in sample((scale, ) for scale in kfi.get_scales())]
+            for t, val in sample(kfi.get_rotations()):
+                quat = NifFormat.Quaternion()
+                quat.w, quat.x, quat.y, quat.z = val
+                rotations.append((t, quat))
+            if rotations:
+                b_obj.rotation_mode = "QUATERNION"
+            kfi = None
         # next is a quick hack to make the new transform
         # interpolator work as if it is an old style keyframe data
         # block parented directly on the controller
@@ -599,7 +659,7 @@ class ArmatureAnimation():
                     x_r = interpolate(times_all, times_x, [key.value for key in kfd.xyz_rotations[0].keys])
                     y_r = interpolate(times_all, times_y, [key.value for key in kfd.xyz_rotations[1].keys])
                     z_r = interpolate(times_all, times_z, [key.value for key in kfd.xyz_rotations[2].keys])
-                eulers = zip(times_all, zip(x_r, y_r, z_r) )
+                    eulers = zip(times_all, zip(x_r, y_r, z_r) )
             else:
                 b_obj.rotation_mode = "QUATERNION"
                 rotations = [(key.time, key.value) for key in kfd.quaternion_keys]
@@ -610,9 +670,24 @@ class ArmatureAnimation():
             if kfd.translations.keys:
                 translations = [(key.time, key.value) for key in kfd.translations.keys]
                 
+        # channels without keys: use the pose of the interpolator
+        if n_pose:
+            start = 0.0
+            if not rotations and not eulers:
+                n_rot = n_pose.rotation
+                if is_valid_pose((n_rot.w, n_rot.x, n_rot.y, n_rot.z)):
+                    b_obj.rotation_mode = "QUATERNION"
+                    rotations = [(start, n_rot)]
+            if not translations:
+                n_trans = n_pose.translation
+                if is_valid_pose((n_trans.x, n_trans.y, n_trans.z)):
+                    translations = [(start, n_trans)]
+            if not scales and is_valid_pose((n_pose.scale, )):
+                scales = [(start, n_pose.scale)]
+
         if eulers:
             NifLog.debug('Rotation keys...(euler)')
-            fcurves = self.nif_import.animationhelper.create_fcurves(b_action, "rotation_euler", range(3), kfc.flags, bone_name)
+            fcurves = self.nif_import.animationhelper.create_fcurves(b_action, "rotation_euler", range(3), flags, bone_name)
             for t, val in eulers:
                 key = mathutils.Euler( val )
                 if bone_name:
@@ -620,15 +695,21 @@ class ArmatureAnimation():
                 self.nif_import.animationhelper.add_key(fcurves, t, key, interp_rot)
         elif rotations:
             NifLog.debug('Rotation keys...(quaternions)')
-            fcurves = self.nif_import.animationhelper.create_fcurves(b_action, "rotation_quaternion", range(4), kfc.flags, bone_name)
+            fcurves = self.nif_import.animationhelper.create_fcurves(b_action, "rotation_quaternion", range(4), flags, bone_name)
+            previous = None
             for t, val in rotations:
                 key = mathutils.Quaternion([val.w, val.x, val.y, val.z])
                 if bone_name:
                     key = armature.import_keymat(niBone_bind_rot_inv, key.to_matrix().to_4x4() ).to_quaternion()
+                # q and -q are the same rotation, but blender interpolates the
+                # components, so take the one which is closest to the previous key
+                if previous and previous.dot(key) < 0:
+                    key.negate()
+                previous = key
                 self.nif_import.animationhelper.add_key(fcurves, t, key, interp_rot)
         if translations:
             NifLog.debug('Translation keys...')
-            fcurves = self.nif_import.animationhelper.create_fcurves(b_action, "location", range(3), kfc.flags, bone_name)
+            fcurves = self.nif_import.animationhelper.create_fcurves(b_action, "location", range(3), flags, bone_name)
             for t, val in translations:
                 key = mathutils.Vector([val.x, val.y, val.z])
                 if bone_name:
@@ -636,7 +717,7 @@ class ArmatureAnimation():
                 self.nif_import.animationhelper.add_key(fcurves, t, key, interp_loc)
         if scales:
             NifLog.debug('Scale keys...')
-            fcurves = self.nif_import.animationhelper.create_fcurves(b_action, "scale", range(3), kfc.flags, bone_name)
+            fcurves = self.nif_import.animationhelper.create_fcurves(b_action, "scale", range(3), flags, bone_name)
             for t, val in scales:
                 key = (val, val, val)
                 self.nif_import.animationhelper.add_key(fcurves, t, key, interp_scale)

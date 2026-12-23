@@ -61,6 +61,9 @@ class KfImport(NifCommon):
 
         dirname = os.path.dirname(NifOp.props.filepath)
         kf_files = [os.path.join(dirname, file.name) for file in NifOp.props.files if file.name.lower().endswith(".kf")]
+        if not kf_files:
+            # called from a script, with only a file path
+            kf_files = [NifOp.props.filepath]
         b_armature = armature.get_armature()
         if not b_armature:
             raise nif_utils.NifError("No armature was found in scene, can not import KF animation!")
@@ -70,14 +73,14 @@ class KfImport(NifCommon):
         
         #get nif space bind pose of armature here for all anims
         bind_data = armature.get_bind_data(b_armature)
-        for kf_file in kf_files:
-            kfdata = KFFile.load_kf(kf_file)
+        kf_datas = [KFFile.load_kf(kf_file) for kf_file in kf_files]
+        # calculate and set frames per second (the scene has only one value for all actions)
+        self.animationhelper.set_frames_per_second([kf_root for kfdata in kf_datas for kf_root in kfdata.roots])
+        for kfdata in kf_datas:
             # use pyffi toaster to scale the tree
             toaster = pyffi.spells.nif.NifToaster()
             toaster.scale = NifOp.props.scale_correction_import
             pyffi.spells.nif.fix.SpellScale(data=kfdata, toaster=toaster).recurse()
-            # calculate and set frames per second
-            self.animationhelper.set_frames_per_second( kfdata.roots )
             for kf_root in kfdata.roots:
                 self.animationhelper.armature_animation.import_kf_standalone( kf_root, b_armature, bind_data )
         return {'FINISHED'}

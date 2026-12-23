@@ -61,10 +61,17 @@ class KfExportOperator(bpy.types.Operator, ExportHelper, NifOperatorCommon):
     #: How the kf export operators is labelled in the user interface.
     bl_label = "Export KF"
 
+    #: Default file name extension.
+    filename_ext = ".kf"
+
+    #: File name filter for file select dialog.
+    filter_glob = bpy.props.StringProperty(
+        default="*.kf", options={'HIDDEN'})
+
     #: Number of blender units per nif unit.
     scale_correction_export = bpy.props.FloatProperty(
         name="Scale Correction Export",
-        description="Changes size of mesh from Blender default to nif default.",
+        description="Changes size of animation from Blender default to nif default.",
         default=1.0,
         min=0.01, max=100.0, precision=2)
 
@@ -72,20 +79,27 @@ class KfExportOperator(bpy.types.Operator, ExportHelper, NifOperatorCommon):
     game = bpy.props.EnumProperty(
         items=[
             (_game_to_enum(game), game, "Export for " + game)
-            # implementation note: reversed makes it show alphabetically
-            # (at least with the current blender)
-            for game in reversed(sorted(
-                [x for x in NifFormat.games.keys() if x != '?']))
-            ],
+            for game in ('Oblivion', 'Fallout 3', 'Civilization IV')],
         name="Game",
-        description="For which game to export.",
-        default='OBLIVION')
+        description="For which game to export (use Fallout 3 for Fallout New Vegas).",
+        default='FALLOUT_3')
 
-    #: Use BSAnimationNode (for Morrowind).
-    bs_animation_node = bpy.props.BoolProperty(
-        name="Use NiBSAnimationNode",
-        description="Use NiBSAnimationNode (for Morrowind).",
-        default=False)
+    #: How the sequence repeats.
+    cycle_type = bpy.props.EnumProperty(
+        items=[
+            ('AUTO', "Auto", "Loop if any curve has a Cycles modifier (as set on import), otherwise clamp."),
+            ('LOOP', "Loop", "Repeat the animation."),
+            ('CLAMP', "Clamp", "Play the animation once."),
+            ],
+        name="Cycle Type",
+        description="How the animation repeats.",
+        default='AUTO')
+
+    #: Priority of bones without a priority.
+    default_priority = bpy.props.IntProperty(
+        name="Default Priority",
+        description="Priority for animated bones whose Bone Priority (in the bone properties) is 0.",
+        default=26, min=0, max=255)
 
     #: Map game enum to nif version.
     version = {
@@ -95,9 +109,8 @@ class KfExportOperator(bpy.types.Operator, ExportHelper, NifOperatorCommon):
 
     def execute(self, context):
         """Execute the export operators: first constructs a
-        :class:`~io_scene_nif.nif_export.NifExport` instance and then
-        calls its :meth:`~io_scene_nif.nif_export.NifExport.execute`
+        :class:`~io_scene_nif.kf_export.KfExport` instance and then
+        calls its :meth:`~io_scene_nif.kf_export.KfExport.execute`
         method.
         """
         return kf_export.KfExport(self, context).execute()
-

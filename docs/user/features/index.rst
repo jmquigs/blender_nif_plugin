@@ -29,5 +29,6 @@ If in need of a guide to make sure your model is complete please visit the :ref:
    textures/index
    collisions/index
    armature/index
+   animation/index
    
    
