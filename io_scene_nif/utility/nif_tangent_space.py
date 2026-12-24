@@ -62,7 +62,7 @@ TANGENT_SPACE_EXTRA_NAME = b'Tangent space (binormal & tangent vectors)'
 # get_vertex_hash_generator
 VERTEX_FACTOR = 10 ** 3
 NORMAL_FACTOR = 10 ** 3
-UV_FACTOR = 10 ** -2
+UV_FACTOR = 10 ** 3   # was 10 ** -2
 VCOL_FACTOR = 10 ** -2
 
 # pyffi.utils.mathutils.float_to_int maps infinities to these values
