@@ -28,6 +28,11 @@ Export
 Make the action active and use :menuselection:`File --> Export --> NetImmerse/Gamebryo (.kf)`.
 
 * The sequence gets the name of the action, without a number such as ``.001`` at the end.
+* For Oblivion and Fallout 3, the name of a special idle must start with ``SpecialIdle_``. An action imported from a
+  locomotion idle such as ``mtidle.kf`` is named ``Idle``; used as a special idle under that name, it can make the
+  character fall through the ground. The exporter warns if the action is named ``Idle``, or is saved in an ``idleanims``
+  folder without a ``SpecialIdle_`` name. The file is still written. Turn off Check Sequence Name to hide the warning,
+  for example when replacing ``mtidle.kf`` itself.
 * Only bones with keys in the action are exported. Constraints (such as IK) are not: bake the action first.
 * The first frame of the action, including its pose markers, becomes time 0.
 * If the curves are not linear, a key is exported for every frame.

@@ -101,6 +101,13 @@ class KfExportOperator(bpy.types.Operator, ExportHelper, NifOperatorCommon):
         description="Priority for animated bones whose Bone Priority (in the bone properties) is 0.",
         default=26, min=0, max=255)
 
+    #: Warn about sequence names which do not suit a special idle.
+    check_sequence_name = bpy.props.BoolProperty(
+        name="Check Sequence Name",
+        description="Warn if the action is named 'Idle', or is saved in an idleanims folder without a name that starts "
+                    "with 'SpecialIdle_'. Turn off when replacing a locomotion idle such as mtidle.kf.",
+        default=True)
+
     #: Map game enum to nif version.
     version = {
         _game_to_enum(game): versions[-1]

@@ -34,6 +34,8 @@
 # POSSIBILITY OF SUCH DAMAGE.
 #
 # ***** END LICENSE BLOCK *****
+import re
+
 from pyffi.formats.nif import NifFormat
 
 from io_scene_nif.modules import armature
@@ -49,9 +51,26 @@ from io_scene_nif.utility.nif_logging import NifLog
 GAMES = ('OBLIVION', 'FALLOUT_3', 'CIVILIZATION_IV')
 
 
-def write_kf(filepath, game, version, scale_correction=1.0, **kwargs):
+# games which take the animation group from the name of the sequence
+GROUP_NAME_GAMES = ('OBLIVION', 'FALLOUT_3')
+
+
+def is_suspect_sequence_name(name, filepath):
+    """Check if a sequence seems to be a special idle without the name of one:
+    it is named after the locomotion idle, or saved in the idleanims folder."""
+    name = name.lower()
+    if name == "specialidle" or name.startswith("specialidle_"):
+        return False
+    folders = re.split(r"[\\/]", filepath.lower())[:-1]
+    return name == "idle" or "idleanims" in folders
+
+
+def write_kf(filepath, game, version, scale_correction=1.0, check_sequence_name=True, **kwargs):
     """Write the active action of the armature to a kf file. Further arguments
     are passed to :func:`sequence_export.export_sequence`.
+
+    :param check_sequence_name: Warn if the name of the sequence does not look
+        right for a special idle.
 
     :return: The root block.
     """
@@ -63,6 +82,11 @@ def write_kf(filepath, game, version, scale_correction=1.0, **kwargs):
     armature.set_bone_orientation(b_armature.data.niftools_armature.axis_forward,
                                   b_armature.data.niftools_armature.axis_up)
     kf_root = sequence_export.export_sequence(b_armature, scale_correction, **kwargs)
+
+    name = kf_root.name.decode()
+    if check_sequence_name and game in GROUP_NAME_GAMES and is_suspect_sequence_name(name, filepath):
+        NifLog.warn("Sequence is named '{0}'. If this is a special idle, rename the action to 'SpecialIdle_...' and "
+                    "export again, or the character can fall through the ground.".format(name))
 
     data = NifFormat.Data(
         version=version,
@@ -85,5 +109,6 @@ class KfExport(NifCommon):
         """Main export function."""
         props = NifOp.props
         write_kf(props.filepath, props.game, NifOp.op.version[props.game], props.scale_correction_export,
-                 cycle_type=props.cycle_type, default_priority=props.default_priority)
+                 check_sequence_name=props.check_sequence_name, cycle_type=props.cycle_type,
+                 default_priority=props.default_priority)
         return {'FINISHED'}
