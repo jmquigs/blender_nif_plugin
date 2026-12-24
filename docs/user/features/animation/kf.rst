@@ -33,6 +33,12 @@ Make the action active and use :menuselection:`File --> Export --> NetImmerse/Ga
   character fall through the ground. The exporter warns if the action is named ``Idle``, or is saved in an ``idleanims``
   folder without a ``SpecialIdle_`` name. The file is still written. Turn off Check Sequence Name to hide the warning,
   for example when replacing ``mtidle.kf`` itself.
+* To set how often a special idle loops in the GECK, it needs pose markers named ``StartLoop`` and ``EndLoop``. Put them
+  on other frames than ``start`` and ``end``, for example one frame after and before.
+* Only pose markers are exported, not the markers of the scene. New markers are scene markers unless Show Pose Markers
+  is on. To convert them, turn that off, select the markers and use :menuselection:`Marker --> Make Markers Local`, in
+  the Action Editor mode of the dope sheet.
+* The exporter warns about both of these. Turn off Check Markers to hide the warnings.
 * Only bones with keys in the action are exported. Constraints (such as IK) are not: bake the action first.
 * The first frame of the action, including its pose markers, becomes time 0.
 * If the curves are not linear, a key is exported for every frame.

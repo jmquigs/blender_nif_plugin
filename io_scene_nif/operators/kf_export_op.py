@@ -108,6 +108,13 @@ class KfExportOperator(bpy.types.Operator, ExportHelper, NifOperatorCommon):
                     "with 'SpecialIdle_'. Turn off when replacing a locomotion idle such as mtidle.kf.",
         default=True)
 
+    #: Warn about markers which seem to be missing.
+    check_markers = bpy.props.BoolProperty(
+        name="Check Markers",
+        description="Warn if scene markers look like text keys (only pose markers of the action are exported), or if a "
+                    "looping special idle has no StartLoop and EndLoop markers.",
+        default=True)
+
     #: Map game enum to nif version.
     version = {
         _game_to_enum(game): versions[-1]

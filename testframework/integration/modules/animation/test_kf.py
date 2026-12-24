@@ -215,6 +215,44 @@ class TestKf(Base):
         finally:
             NifLog.warn = staticmethod(warn)
 
+    def test_check_markers(self):
+        """Scene markers and missing loop markers give a warning"""
+        b_action = self.animate()
+        b_scene = bpy.context.scene
+        warnings = []
+        warn = NifLog.warn
+        NifLog.warn = staticmethod(warnings.append)
+
+        def check(expected, **kwargs):
+            del warnings[:]
+            bpy.ops.export_scene.kf(filepath=self.path, **kwargs)
+            nose.tools.assert_equal(len(warnings), len(expected), warnings)
+            for warning, text in zip(warnings, expected):
+                nose.tools.assert_in(text, warning)
+
+        try:
+            # not a special idle
+            check([], cycle_type='LOOP')
+            b_action.name = "SpecialIdle_Wave"
+            check([], cycle_type='CLAMP')
+            check(["no StartLoop and no EndLoop"], cycle_type='LOOP')
+            check([], cycle_type='LOOP', game='CIVILIZATION_IV')
+            check([], cycle_type='LOOP', check_markers=False)
+            # on the scene only, next to an unrelated marker
+            for name, frame in (("StartLoop", 2), ("EndLoop", 20), ("Camera", 5)):
+                b_scene.timeline_markers.new(name, frame)
+            check(["not exported: StartLoop, EndLoop."], cycle_type='LOOP')
+            # in the action too
+            b_action.pose_markers.new("StartLoop").frame = 2
+            check(["not exported: EndLoop."], cycle_type='LOOP')
+            b_scene.timeline_markers.clear()
+            check(["no EndLoop"], cycle_type='CLAMP')
+            b_action.pose_markers.new("EndLoop").frame = 20
+            check([], cycle_type='LOOP')
+        finally:
+            NifLog.warn = staticmethod(warn)
+            b_scene.timeline_markers.clear()
+
     def test_export_without_action(self):
         nose.tools.assert_raises(RuntimeError, bpy.ops.export_scene.kf, filepath=self.path)
         nose.tools.assert_false(os.path.exists(self.path))
