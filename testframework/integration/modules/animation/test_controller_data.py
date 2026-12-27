@@ -101,6 +101,7 @@ def create_door():
     n_body.layer = n_body.layer_copy = 2
     n_body.motion_system = 6
     n_body.quality_type = 2
+    n_body.mass = 0.0
     n_list = NifFormat.bhkListShape()
     n_body.shape = n_list
     for x in (1.0, 3.0):
@@ -325,7 +326,10 @@ class TestControllerData(Base):
         n_door = self.find(n_root, b"Door")
         nose.tools.assert_equal(n_door.flags, 142)
         nose.tools.assert_equal(sum(isinstance(n_block, NifFormat.bhkRigidBody) for n_block in n_root.tree()), 1)
-        n_list = n_door.collision_object.body.shape
+        # with a mass, the game can treat it as a movable object
+        n_body = n_door.collision_object.body
+        nose.tools.assert_equal((n_body.mass, n_body.inertia.m_11, n_body.center.x), (0.0, 0.0, 0.0))
+        n_list = n_body.shape
         nose.tools.assert_is_instance(n_list, NifFormat.bhkListShape)
         nose.tools.assert_equal(len(n_list.sub_shapes), 2)
         for n_shape, x in zip(n_list.sub_shapes, (1.0, 3.0)):

@@ -20,6 +20,8 @@ Unreleased
 
 * Fix export of the object flags of empties.
 
+* Export fixed and keyframed collision without mass as such, instead of with a mass of 0.05.
+
 Version 2.6.0a3 (3 Jan 2015)
 ============================
 

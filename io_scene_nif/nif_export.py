@@ -474,8 +474,13 @@ class NifExport(NifCommon):
                     # been set properly
                     for block in self.dict_blocks:
                         if isinstance(block, NifFormat.bhkRigidBody):
-                            # lower bound on mass
                             if block.mass < 0.0001:
+                                if block.motion_system in (NifFormat.MotionSystem.MO_SYS_FIXED,
+                                                           NifFormat.MotionSystem.MO_SYS_KEYFRAMED):
+                                    # no mass means immovable; the inertia and center are zero as well
+                                    block.mass = 0.0
+                                    continue
+                                # lower bound on mass
                                 block.mass = 0.05
                             block.update_mass_center_inertia(
                                 mass=block.mass,
