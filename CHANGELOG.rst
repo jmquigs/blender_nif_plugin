@@ -4,6 +4,11 @@ Unreleased
 * Import and export of Oblivion, Fallout 3 and Civilization IV style .kf files
   for armatures, including import of compressed (B-spline) animations.
 
+* Warn on .kf export if a special idle does not have a ``SpecialIdle_`` name.
+
+* Warn on .kf export if loop markers are missing, or are scene markers instead of
+  pose markers.
+
 Version 2.6.0a3 (3 Jan 2015)
 ============================
 

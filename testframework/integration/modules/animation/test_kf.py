@@ -9,6 +9,7 @@ import mathutils
 import nose.tools
 from pyffi.formats.nif import NifFormat
 
+from io_scene_nif import kf_export
 from io_scene_nif.modules.animation import bspline
 from io_scene_nif.utility.nif_logging import NifLog
 from testframework.integration import Base
@@ -33,6 +34,17 @@ def test_bspline_bezier():
     t = 0.3
     expected = 3 * t * (1 - t) ** 2 * 1.0 + 3 * t ** 2 * (1 - t) * 5.0 + t ** 3 * 2.0
     nose.tools.assert_almost_equal(bspline.evaluate(points, t)[0], expected)
+
+
+def test_suspect_sequence_name():
+    for name, path, expected in (
+            ("Idle", "/tmp/a.kf", True),
+            ("Wave", "/tmp/a.kf", False),
+            ("Forward", "C:\\Meshes\\_male\\IdleAnims\\a.kf", True),
+            ("Forward", "/tmp/idleanims.kf", False),
+            ("SpecialIdle_Wave", "/meshes/idleanims/a.kf", False),
+            ("specialidle", "/meshes/idleanims/a.kf", False)):
+        nose.tools.assert_equal(kf_export.is_suspect_sequence_name(name, path), expected)
 
 
 class TestKf(Base):
@@ -186,6 +198,60 @@ class TestKf(Base):
             lengths.append(self.b_obj.pose.bones["Bip01"].location - mathutils.Vector())
         nose.tools.assert_almost_equal((lengths[1] - lengths[0]).length, 2.5, places=2)
         nose.tools.assert_almost_equal((lengths[2] - lengths[0]).length, 2.0, places=2)
+
+    def test_check_sequence_name(self):
+        """The warning can be turned off, and does not stop the export"""
+        self.animate().name = "Idle"
+        warnings = []
+        warn = NifLog.warn
+        NifLog.warn = staticmethod(warnings.append)
+        try:
+            for game, check, count in (('FALLOUT_3', True, 1), ('OBLIVION', True, 1),
+                                       ('FALLOUT_3', False, 0), ('CIVILIZATION_IV', True, 0)):
+                del warnings[:]
+                bpy.ops.export_scene.kf(filepath=self.path, game=game, check_sequence_name=check)
+                nose.tools.assert_equal(len(warnings), count)
+                nose.tools.assert_equal(self.read().name, b"Idle")
+        finally:
+            NifLog.warn = staticmethod(warn)
+
+    def test_check_markers(self):
+        """Scene markers and missing loop markers give a warning"""
+        b_action = self.animate()
+        b_scene = bpy.context.scene
+        warnings = []
+        warn = NifLog.warn
+        NifLog.warn = staticmethod(warnings.append)
+
+        def check(expected, **kwargs):
+            del warnings[:]
+            bpy.ops.export_scene.kf(filepath=self.path, **kwargs)
+            nose.tools.assert_equal(len(warnings), len(expected), warnings)
+            for warning, text in zip(warnings, expected):
+                nose.tools.assert_in(text, warning)
+
+        try:
+            # not a special idle
+            check([], cycle_type='LOOP')
+            b_action.name = "SpecialIdle_Wave"
+            check([], cycle_type='CLAMP')
+            check(["no StartLoop and no EndLoop"], cycle_type='LOOP')
+            check([], cycle_type='LOOP', game='CIVILIZATION_IV')
+            check([], cycle_type='LOOP', check_markers=False)
+            # on the scene only, next to an unrelated marker
+            for name, frame in (("StartLoop", 2), ("EndLoop", 20), ("Camera", 5)):
+                b_scene.timeline_markers.new(name, frame)
+            check(["not exported: StartLoop, EndLoop."], cycle_type='LOOP')
+            # in the action too
+            b_action.pose_markers.new("StartLoop").frame = 2
+            check(["not exported: EndLoop."], cycle_type='LOOP')
+            b_scene.timeline_markers.clear()
+            check(["no EndLoop"], cycle_type='CLAMP')
+            b_action.pose_markers.new("EndLoop").frame = 20
+            check([], cycle_type='LOOP')
+        finally:
+            NifLog.warn = staticmethod(warn)
+            b_scene.timeline_markers.clear()
 
     def test_export_without_action(self):
         nose.tools.assert_raises(RuntimeError, bpy.ops.export_scene.kf, filepath=self.path)
