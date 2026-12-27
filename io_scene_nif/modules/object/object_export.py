@@ -412,13 +412,7 @@ class ObjectHelper:
 
         # default node flags
         if b_obj_type in export_types:
-            if b_obj_type is 'EMPTY' and b_obj.niftools.objectflags != 0:
-                node.flags = b_obj.niftools.objectflags
-            if b_obj_type is 'MESH' and b_obj.niftools.objectflags != 0:
-                node.flags = b_obj.niftools.objectflags
-            elif b_obj_type is 'ARMATURE' and b_obj.niftools.objectflags != 0:
-                node.flags = b_obj.niftools.objectflags
-            elif b_obj_type is 'ARMATURE' and b_obj.niftools.objectflags == 0 and b_obj.parent is None:
+            if b_obj.niftools.objectflags != 0:
                 node.flags = b_obj.niftools.objectflags
             else:
                 if NifOp.props.game in ('OBLIVION', 'FALLOUT_3', 'SKYRIM'):

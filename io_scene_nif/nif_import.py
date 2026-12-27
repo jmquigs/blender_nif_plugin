@@ -44,6 +44,7 @@ from io_scene_nif.io.nif import NifFile
 from io_scene_nif.io.kf import KFFile
 from io_scene_nif.io.egm import EGMFile 
 
+from io_scene_nif.modules.animation import controller_data
 from io_scene_nif.modules.animation.animation_import import AnimationHelper
 from io_scene_nif.modules import armature
 from io_scene_nif.modules.armature.armature_import import Armature
@@ -228,6 +229,10 @@ class NifImport(NifCommon):
         if isinstance(root_block, NifFormat.BSFadeNode):
             self.root_ninode = 'BSFadeNode'
             
+        # the last top-level object gets the settings of the root below
+        b_obj = None
+        b_top_objs = []
+
         # mark armature nodes and bones
         self.armaturehelper.mark_armatures_bones(root_block)
 
@@ -268,8 +273,11 @@ class NifImport(NifCommon):
 
             # process all its children
             for i, child in enumerate(root_block.children):
-                b_obj = self.import_branch(child)
-                self.set_child_index(b_obj, i)
+                b_child = self.import_branch(child)
+                self.set_child_index(b_child, i)
+                if b_child:
+                    b_obj = b_child
+                    b_top_objs.append(b_child)
 
         elif isinstance(root_block, NifFormat.NiCamera):
             NifLog.warn('Skipped NiCamera root')
@@ -292,8 +300,10 @@ class NifImport(NifCommon):
 
 
 
-        if self.root_ninode:
+        if self.root_ninode and b_obj:
             b_obj.niftools.rootnode = self.root_ninode
+
+        self.store_controller_data(root_block, b_top_objs or [b_obj])
 
         # parent node to attach the nif to; kept on the top-level objects
         for n_extra in root_block.get_extra_datas():
@@ -334,6 +344,19 @@ class NifImport(NifCommon):
             scn.objects.active = b_obj
             scn.update()
 
+
+    @staticmethod
+    def store_controller_data(root_block, b_objs):
+        """Keep the animation sequences of the nif in its top-level objects, for export."""
+        if NifOp.props.skeleton == "SKELETON_ONLY" or not controller_data.get_manager(root_block):
+            return
+        # the import has changed the blocks, so read the file again
+        text = controller_data.pack(NifFile.load_nif(NifOp.props.filepath), NifOp.props.scale_correction_import)
+        if not text:
+            NifLog.warn("Could not store the animation sequences: the nif has more than one root")
+        for b_obj in b_objs:
+            if isinstance(b_obj, bpy.types.Object):
+                b_obj.niftools.controller_data = text
 
     def import_branch(self, niBlock, b_armature=None, n_armature=None):
         """Read the content of the current NIF tree branch to Blender
@@ -495,6 +518,7 @@ class NifImport(NifCommon):
                 (n_child, b_child) for (n_child, b_child) in b_children_list
                 if isinstance(b_child, bpy.types.Object)]
             b_colliders = []
+            b_havok_colliders = []
             # if not importing skeleton only
             if NifOp.props.skeleton != "SKELETON_ONLY":
                 # import collision objects
@@ -502,7 +526,8 @@ class NifImport(NifCommon):
                     bhk_body = niBlock.collision_object.body
                     if not isinstance(bhk_body, NifFormat.bhkRigidBody):
                         NifLog.warn("Unsupported collision structure under node {0}".format(niBlock.name))
-                    b_colliders.extend( self.bhkhelper.import_bhk_shape(bhkshape=bhk_body) )
+                    b_havok_colliders = self.bhkhelper.import_bhk_shape(bhkshape=bhk_body)
+                    b_colliders.extend(b_havok_colliders)
 
                 # import bounding box
                 if bsbound:
@@ -513,6 +538,9 @@ class NifImport(NifCommon):
                 # simple object parentship
                 for (n_child, b_child) in object_children:
                     b_child.parent = b_obj
+                # collision moves with the node
+                for b_collider in b_havok_colliders:
+                    b_collider.parent = b_obj
 
             elif isinstance(b_obj, bpy.types.Bone):
                 

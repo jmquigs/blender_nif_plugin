@@ -343,16 +343,11 @@ class bhkshape_export():
             center = mathutils.Vector(((minx + maxx) / 2.0, (miny + maxy) / 2.0, (minz + maxz) / 2.0))
             # and transform it to global coordinates
             center = center * hktf
-            hktf[0][3] = center[0]
-            hktf[1][3] = center[1]
-            hktf[2][3] = center[2]
-            # we need to store the transpose of the matrix
+            # we need to store the transpose of the matrix, with the
+            # translation in the last column, in havok coordinates
             hktf.transpose()
+            hktf.translation = center / self.HAVOK_SCALE
             coltf.transform.set_rows(*hktf)
-            # fix matrix for havok coordinate system
-            coltf.transform.m_41 /= self.HAVOK_SCALE
-            coltf.transform.m_42 /= self.HAVOK_SCALE
-            coltf.transform.m_43 /= self.HAVOK_SCALE
 
             if b_obj.game.collision_bounds_type == 'BOX':
                 colbox = self.nif_export.objecthelper.create_block("bhkBoxShape", b_obj)

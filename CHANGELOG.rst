@@ -9,6 +9,17 @@ Unreleased
 * Warn on .kf export if loop markers are missing, or are scene markers instead of
   pose markers.
 
+* Keep the animation sequences of a nif (such as the Open and Close sequences of a
+  Fallout 3 door), and its particle systems, through import and export. They are
+  stored in the .blend file and are not editable in Blender.
+
+* Keep collision objects on the node they were imported from, and keep a list of
+  collision shapes in a single rigid body.
+
+* Fix the position of exported box and sphere collision shapes.
+
+* Fix export of the object flags of empties.
+
 Version 2.6.0a3 (3 Jan 2015)
 ============================
 

@@ -6,3 +6,4 @@ Animation
    :maxdepth: 2
 
    kf
+   sequences

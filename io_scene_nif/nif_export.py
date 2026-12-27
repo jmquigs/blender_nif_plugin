@@ -43,7 +43,7 @@ from io_scene_nif.nif_common import NifCommon
 from io_scene_nif.utility import nif_utils
 from io_scene_nif.utility.nif_logging import NifLog
 
-from io_scene_nif.modules.animation import sequence_export
+from io_scene_nif.modules.animation import controller_data, sequence_export
 from io_scene_nif.modules.animation.animation_export import AnimationHelper
 from io_scene_nif.modules.collision.collision_export import bhkshape_export, bound_export
 from io_scene_nif.modules.armature.armature_export import Armature
@@ -654,6 +654,8 @@ class NifExport(NifCommon):
 
             export_animation = NifOp.props.animation
             if export_animation == 'ALL_NIF':
+                self.attach_controller_data(root_block, root_objects)
+            if export_animation == 'ALL_NIF':
                 NifLog.info("Exporting geometry and animation")
             elif export_animation == 'GEOM_NIF':
                 # for morrowind: everything except keyframe controllers
@@ -912,6 +914,28 @@ class NifExport(NifCommon):
         self.root_blocks = [root_block]
 
         return {'FINISHED'}
+
+    def attach_controller_data(self, root_block, b_root_objects):
+        """Add the animation sequences which were stored on import."""
+        texts = []
+        for b_obj in self.objecthelper.export_order(b_root_objects):
+            text = b_obj.niftools.controller_data
+            if text and text not in texts:
+                texts.append(text)
+        if not texts:
+            return
+        if len(texts) > 1:
+            NifLog.warn("The exported objects come from different nifs with animation sequences; "
+                        "using only those of the first one")
+        try:
+            n_data = controller_data.unpack(texts[0])
+        except Exception as err:
+            NifLog.warn("Could not read the stored animation sequences, exporting without them: {0}".format(err))
+            return
+        if not controller_data.is_compatible(n_data, self.version, self.user_version):
+            NifLog.warn("The stored animation sequences are for another game, exporting without them")
+            return
+        controller_data.attach(root_block, n_data, NifOp.props.scale_correction_export)
 
     def export_collision(self, b_obj, parent_block):
         """Main function for adding collision object b_obj to a node."""

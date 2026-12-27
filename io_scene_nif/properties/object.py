@@ -176,6 +176,14 @@ class ObjectProperty(PropertyGroup):
             default=''
         )
 
+        cls.controller_data = StringProperty(
+            name='Controller Data',
+            description='Animation sequences and particle systems of the imported nif (such as the opening '
+                        'of a door), which are added to the exported nif unchanged; read from the '
+                        'top-level objects',
+            default=''
+        )
+
         cls.extra_data_store = PointerProperty(
             name="Extra Data",
             description="Used to store all the Extra data",

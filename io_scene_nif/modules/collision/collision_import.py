@@ -127,8 +127,12 @@ class bhkshape_import():
             return self.import_bhk_shape(bhkshape.shape)
 
         elif isinstance(bhkshape, NifFormat.bhkListShape):
-            return reduce(operator.add, ( self.import_bhk_shape(subshape)
-                                          for subshape in bhkshape.sub_shapes ))
+            collision_objs = reduce(operator.add, ( self.import_bhk_shape(subshape)
+                                                    for subshape in bhkshape.sub_shapes ), [])
+            # export them as a list again, instead of as separate bodies
+            for b_col_obj in collision_objs:
+                b_col_obj.nifcollision.export_bhklist = True
+            return collision_objs
 
         NifLog.warn("Unsupported bhk shape {0}".format(bhkshape.__class__.__name__))
         return []
@@ -175,7 +179,11 @@ class bhkshape_import():
 
             # apply transform
             for b_col_obj in collision_objs:
-                b_col_obj.matrix_local = b_col_obj.matrix_local * transform
+                if b_col_obj.game.collision_bounds_type == 'CAPSULE':
+                    # the location of a capsule is only an offset along its bone here
+                    b_col_obj.matrix_local = b_col_obj.matrix_local * transform
+                else:
+                    b_col_obj.matrix_local = transform * b_col_obj.matrix_local
 
         # set physics flags and mass
         for b_col_obj in collision_objs:
