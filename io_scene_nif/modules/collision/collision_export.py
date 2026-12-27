@@ -138,10 +138,12 @@ class bhkshape_export():
             n_bhkrigidbody.col_filter = col_filter
             n_bhkrigidbody.unknown_short = 0
             n_bhkrigidbody.unknown_int_1 = 0
-            n_bhkrigidbody.unknown_int_2 = 2084020722
+            # the lowest byte is the broad phase type; 1 is an entity, the others are not rigid bodies
+            n_bhkrigidbody.unknown_int_2 = 1
+            # havok property: data, size, and capacity and flags
             n_bhkrigidbody.unknown_3_ints[0] = 0
             n_bhkrigidbody.unknown_3_ints[1] = 0
-            n_bhkrigidbody.unknown_3_ints[2] = 0
+            n_bhkrigidbody.unknown_3_ints[2] = -0x80000000
             n_bhkrigidbody.collision_response = 1
             n_bhkrigidbody.unknown_byte = 0
             n_bhkrigidbody.process_contact_callback_delay = 65535
@@ -175,6 +177,12 @@ class bhkshape_export():
             n_bhkrigidbody.unknown_byte_1 = self.nif_export.EXPORT_OB_UNKNOWNBYTE1
             n_bhkrigidbody.unknown_byte_2 = self.nif_export.EXPORT_OB_UNKNOWNBYTE2
             n_bhkrigidbody.quality_type = quality_type
+            if NifOp.props.game == 'FALLOUT_3':
+                # the lowest bytes are the auto remove level, response modifier flags and number of
+                # shape keys in a contact point: all 0 in the nifs of the game, unlike the default
+                n_bhkrigidbody.unknown_int_6 = 0
+                n_bhkrigidbody.unknown_int_7 = 0
+                n_bhkrigidbody.unknown_int_8 = 0
             n_bhkrigidbody.unknown_int_9 = self.nif_export.EXPORT_OB_WIND
             
             # we will use n_col_body to attach shapes to below
@@ -224,9 +232,9 @@ class bhkshape_export():
             n_col_shape.unknown_int_2 = 21929432
             n_col_shape.unknown_float_1 = 0.1
             n_col_shape.unknown_int_3 = 0
-            n_col_shape.scale.x = 0
-            n_col_shape.scale.y = 0
-            n_col_shape.scale.z = 0
+            n_col_shape.scale.x = 1.0
+            n_col_shape.scale.y = 1.0
+            n_col_shape.scale.z = 1.0
             n_col_shape.unknown_float_2 = 0
             n_col_shape.unknown_float_3 = 0.1
             n_col_shape.scale_copy = n_col_shape.scale

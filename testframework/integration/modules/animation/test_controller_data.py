@@ -329,6 +329,9 @@ class TestControllerData(Base):
         # with a mass, the game can treat it as a movable object
         n_body = n_door.collision_object.body
         nose.tools.assert_equal((n_body.mass, n_body.inertia.m_11, n_body.center.x), (0.0, 0.0, 0.0))
+        nose.tools.assert_equal(n_body.unknown_int_2, 1)
+        nose.tools.assert_equal(list(n_body.unknown_3_ints), [0, 0, -0x80000000])
+        nose.tools.assert_equal(n_body.unknown_int_6, 0)
         n_list = n_body.shape
         nose.tools.assert_is_instance(n_list, NifFormat.bhkListShape)
         nose.tools.assert_equal(len(n_list.sub_shapes), 2)
